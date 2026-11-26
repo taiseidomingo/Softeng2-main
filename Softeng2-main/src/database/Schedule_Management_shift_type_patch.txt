@@ -1,0 +1,42 @@
+COMPATIBILITY PATCH: Schedule_Management.php
+============================================
+
+In the existing Schedule_Management.php, find BOTH arrays:
+
+1) Inside validateSchedule():
+   $allowedShifts = [
+       'Graveyard',
+       'Morning',
+       'Mid',
+       'Closing'
+   ];
+
+2) Near the form setup:
+   $shiftTypes = [
+       'Graveyard',
+       'Morning',
+       'Mid',
+       'Closing'
+   ];
+
+Replace BOTH arrays with:
+
+   $allowedShifts = [
+       'GY',
+       'Morning',
+       'Mid',
+       'Closing'
+   ];
+
+and:
+
+   $shiftTypes = [
+       'GY',
+       'Morning',
+       'Mid',
+       'Closing'
+   ];
+
+This aligns the manual editor with the `GY` shift value used by Crew_Availability.php,
+shift_templates, and AI_Scheduling.php. If you want the label to show “Graveyard (GY)”
+while storing `GY`, update the option label in the HTML without changing its value.
