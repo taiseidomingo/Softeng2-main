@@ -127,6 +127,69 @@ if (!function_exists('mcse_db_connect')) {
             $conn->query("SET time_zone = '" . $conn->real_escape_string($timezone) . "'");
         }
 
+        mcse_db_auto_install($conn);
+
         return $conn;
+    }
+}
+
+if (!function_exists('mcse_db_auto_install')) {
+    /**
+     * On a brand-new hosted database (e.g. TiDB on Vercel) create all tables
+     * the first time the app connects, and add the first manager account
+     * from the MCSE_ADMIN_EMAIL / MCSE_ADMIN_PASSWORD environment variables.
+     * Does nothing on XAMPP (only runs when MCSE_AUTO_INSTALL=true).
+     */
+    function mcse_db_auto_install(mysqli $conn): void
+    {
+        static $checked = false;
+        if ($checked) {
+            return;
+        }
+        $checked = true;
+
+        $enabled = strtolower((string) mcse_env('MCSE_AUTO_INSTALL'));
+        if (!in_array($enabled, ['1', 'true', 'yes', 'on'], true)) {
+            return;
+        }
+
+        $exists = $conn->query("SHOW TABLES LIKE 'crew_members'");
+        if ($exists && $exists->num_rows > 0) {
+            return;
+        }
+
+        $schemaFile = __DIR__ . '/../../database/mcschedulease_full_schema.sql';
+        $sql = is_readable($schemaFile) ? file_get_contents($schemaFile) : false;
+        if ($sql === false) {
+            error_log('McSchedulEase auto-install: schema file not found.');
+            return;
+        }
+
+        if ($conn->multi_query($sql)) {
+            do {
+                if ($result = $conn->store_result()) {
+                    $result->free();
+                }
+            } while ($conn->more_results() && $conn->next_result());
+        }
+        if ($conn->errno) {
+            error_log('McSchedulEase auto-install failed: ' . $conn->error);
+            return;
+        }
+
+        $adminEmail = mcse_env('MCSE_ADMIN_EMAIL');
+        $adminPassword = mcse_env('MCSE_ADMIN_PASSWORD');
+        if ($adminEmail !== null && $adminPassword !== null) {
+            $hash = password_hash($adminPassword, PASSWORD_DEFAULT);
+            $name = 'Store Manager';
+            $stmt = $conn->prepare(
+                'INSERT IGNORE INTO `admin` (`Name`, `email`, `Contact`, `Password`) VALUES (?, ?, \'\', ?)'
+            );
+            $stmt->bind_param('sss', $name, $adminEmail, $hash);
+            $stmt->execute();
+            $stmt->close();
+        }
+
+        error_log('McSchedulEase auto-install: database tables created.');
     }
 }

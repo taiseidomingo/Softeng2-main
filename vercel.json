@@ -8,7 +8,7 @@
     "api/index.php": {
       "runtime": "vercel-php@0.9.0",
       "maxDuration": 30,
-      "excludeFiles": "{McSchedulEaseCrew/**,public/**,PHPMailer-master/**,scripts/**,Softeng2-main/src/assets/**,Softeng2-main/src/database/**}"
+      "excludeFiles": "{McSchedulEaseCrew/**,public/**,PHPMailer-master/**,scripts/**,Softeng2-main/src/assets/**}"
     }
   },
   "routes": [

@@ -311,7 +311,7 @@ CREATE TABLE IF NOT EXISTS `inquiry` (
   `PNUM` varchar(20) NOT NULL DEFAULT '',
   `EMAIL` varchar(255) NOT NULL DEFAULT '',
   `INQUIRY` text NOT NULL,
-  `Date` date NOT NULL DEFAULT (CURRENT_DATE),
+  `Date` date NOT NULL DEFAULT (CURRENT_DATE()),
   `status` varchar(20) NOT NULL DEFAULT 'Pending',
   `admin_reply` text DEFAULT NULL,
   `responded_at` datetime DEFAULT NULL,
@@ -342,7 +342,7 @@ CREATE TABLE IF NOT EXISTS `pending` (
   `cuscity` varchar(100) NOT NULL,
   `cusprov` varchar(100) NOT NULL,
   `Inquiry` varchar(255) NOT NULL,
-  `Date` date NOT NULL DEFAULT (CURRENT_DATE),
+  `Date` date NOT NULL DEFAULT (CURRENT_DATE()),
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
