@@ -215,7 +215,10 @@ export default function DashboardScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
 
-  const { isDesktop, isPhone } = useResponsive();
+  const { isDesktop, isPhone, width } = useResponsive();
+  // Extra-wide screens have room for shift times in the month grid and a
+  // single summary row.
+  const isWide = width >= 1500;
 
   const [calendarView, setCalendarView] =
     useState<CalendarView>('month');
@@ -809,7 +812,7 @@ export default function DashboardScreen() {
         <Text numberOfLines={1} style={[styles.monthShiftText, { color: colors.strong }]}>
           {schedule.shift_type}
         </Text>
-        {isDesktop && (
+        {isWide && (
           <Text numberOfLines={1} style={styles.monthShiftTime}>
             {formatTime(schedule.start_time)}
           </Text>
@@ -1078,7 +1081,7 @@ export default function DashboardScreen() {
     },
     {
       key: 'inquiries',
-      icon: '✉',
+      icon: '?',
       title: 'Questions about your schedule',
       description: 'Send your manager a question or concern about a shift.',
       action: 'Contact your manager',
@@ -1086,7 +1089,7 @@ export default function DashboardScreen() {
     },
     {
       key: 'notifications',
-      icon: '◔',
+      icon: '✉',
       title: 'Schedule notifications',
       description: 'See schedule updates and other announcements.',
       action: 'View notifications',
@@ -1111,8 +1114,8 @@ export default function DashboardScreen() {
     >
       {/* SUMMARY */}
 
-      <View style={[styles.summary, isDesktop && styles.summaryDesktop]}>
-        <View style={[styles.nextShift, isDesktop && styles.nextShiftDesktop]}>
+      <View style={[styles.summary, isWide && styles.summaryDesktop]}>
+        <View style={[styles.nextShift, isWide && styles.nextShiftDesktop]}>
           <Text style={styles.nextShiftLabel}>
             {nextShift ? 'Your next shift' : 'No upcoming shift yet'}
           </Text>
@@ -1147,20 +1150,20 @@ export default function DashboardScreen() {
           )}
         </View>
 
-        <View style={[styles.stats, isDesktop && styles.statsDesktop]}>
+        <View style={[styles.stats, isWide && styles.statsDesktop]}>
           {[
             { value: weeklyHours.toFixed(1), unit: 'hrs', label: 'Scheduled this week' },
             { value: String(weeklyShifts), unit: weeklyShifts === 1 ? 'shift' : 'shifts', label: 'Assigned this week' },
             {
               value: String(statistics.total_upcoming ?? schedules.length),
-              unit: 'upcoming',
-              label: 'Published shifts ahead',
+              unit: '',
+              label: 'Upcoming shifts',
             },
           ].map((stat) => (
             <View key={stat.label} style={[styles.statCard, isPhone && styles.statCardPhone]}>
               <Text style={[styles.statNumber, isPhone && styles.statNumberPhone]}>
                 {stat.value}
-                <Text style={styles.statUnit}> {stat.unit}</Text>
+                {!!stat.unit && <Text style={styles.statUnit}> {stat.unit}</Text>}
               </Text>
               <Text style={styles.statLabel}>{stat.label}</Text>
             </View>

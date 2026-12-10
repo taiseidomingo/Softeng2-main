@@ -12,7 +12,7 @@ const menuItems: MenuItem[] = [
   { label: 'Dashboard', icon: '⌂', route: '/dashboard' },
   { label: 'My Schedule', icon: '▦', route: '/schedule' },
   { label: 'Availability', icon: '◷' },
-  { label: 'Notifications', icon: '◔' },
+  { label: 'Notifications', icon: '✉' },
   { label: 'Leave / day-off requests', icon: '✓' },
   { label: 'My profile', icon: '☺' },
   { label: 'Settings', icon: '⚙' },
