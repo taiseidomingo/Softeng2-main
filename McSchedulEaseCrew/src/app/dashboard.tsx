@@ -11,7 +11,8 @@ import {
   Platform,
 } from 'react-native';
 
-import * as SecureStore from 'expo-secure-store';
+import * as SecureStore from '@/lib/secure-storage';
+import { API_ENDPOINTS } from '@/constants/api';
 import { router } from 'expo-router';
 
 import * as Print from 'expo-print';
@@ -24,8 +25,7 @@ import { Brand, SHIFT_LEGEND, shiftColors } from '@/constants/brand';
 import { useResponsive } from '@/hooks/use-responsive';
 import { confirmAction, showMessage } from '@/lib/dialogs';
 
-const API_URL =
-  'http://192.168.53.137/Softeng2-main/Softeng2-main/src/api/crew_dashboard.php';
+const API_URL = API_ENDPOINTS.dashboard;
 
 
 type CalendarView = 'month' | 'week';

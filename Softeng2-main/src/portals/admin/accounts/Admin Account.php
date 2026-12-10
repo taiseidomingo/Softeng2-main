@@ -1,4 +1,4 @@
- <?php
+<?php
 require_once '../../../shared/config/session.php';
 require_once '../../../shared/config/connect.php';
 

@@ -1,9 +1,5 @@
 <?php
-$conn = new mysqli('localhost', 'root', '', 'crud');
+require_once __DIR__ . '/db.php';
 
-if ($conn->connect_error) {
-    die("Database connection failed: " . $conn->connect_error);
-}
-
-$conn->set_charset("utf8mb4");
+$conn = mcse_db_connect();
 ?>
