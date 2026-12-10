@@ -17,9 +17,9 @@ import {
 } from 'react-native';
 import * as SecureStore from 'expo-secure-store';
 import { router } from 'expo-router';
+import { API_BASE_URL } from '@/constants/api';
 
-const API_URL =
-  'http://192.168.39.254/Softeng2-main/Softeng2-main/src/api/crew_login.php';
+const API_URL = `${API_BASE_URL}/crew_login.php`;
 
 export default function LoginScreen() {
   const [email, setEmail] = useState('');

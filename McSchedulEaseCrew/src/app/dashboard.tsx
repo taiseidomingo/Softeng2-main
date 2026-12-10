@@ -21,9 +21,9 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as XLSX from 'xlsx';
 
 import CrewSidebar from '../components/CrewSidebar';
+import { API_BASE_URL } from '@/constants/api';
 
-const API_URL =
-  'http://192.168.53.137/Softeng2-main/Softeng2-main/src/api/crew_dashboard.php';
+const API_URL = `${API_BASE_URL}/crew_dashboard.php`;
 
 const MAROON = '#701C2C';
 const DARK_MAROON = '#4D101D';
