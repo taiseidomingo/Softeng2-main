@@ -44,6 +44,10 @@ class McseDbSessionHandler implements SessionHandlerInterface
     public function read(string $id): string|false
     {
         $stmt = $this->db()->prepare('SELECT `data` FROM `php_sessions` WHERE `id` = ? LIMIT 1');
+        if (!$stmt) {
+            error_log('Session read failed: ' . $this->db()->error);
+            return '';
+        }
         $stmt->bind_param('s', $id);
         $stmt->execute();
         $row = $stmt->get_result()->fetch_assoc();
@@ -58,6 +62,10 @@ class McseDbSessionHandler implements SessionHandlerInterface
             'INSERT INTO `php_sessions` (`id`, `data`, `updated_at`) VALUES (?, ?, ?)
              ON DUPLICATE KEY UPDATE `data` = VALUES(`data`), `updated_at` = VALUES(`updated_at`)'
         );
+        if (!$stmt) {
+            error_log('Session write failed: ' . $this->db()->error);
+            return false;
+        }
         $stmt->bind_param('ssi', $id, $data, $now);
         $ok = $stmt->execute();
         $stmt->close();
@@ -67,6 +75,9 @@ class McseDbSessionHandler implements SessionHandlerInterface
     public function destroy(string $id): bool
     {
         $stmt = $this->db()->prepare('DELETE FROM `php_sessions` WHERE `id` = ?');
+        if (!$stmt) {
+            return false;
+        }
         $stmt->bind_param('s', $id);
         $ok = $stmt->execute();
         $stmt->close();
@@ -77,6 +88,9 @@ class McseDbSessionHandler implements SessionHandlerInterface
     {
         $cutoff = time() - $max_lifetime;
         $stmt = $this->db()->prepare('DELETE FROM `php_sessions` WHERE `updated_at` < ?');
+        if (!$stmt) {
+            return false;
+        }
         $stmt->bind_param('i', $cutoff);
         $stmt->execute();
         $deleted = $stmt->affected_rows;
