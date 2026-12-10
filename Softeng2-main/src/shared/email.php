@@ -1,10 +1,7 @@
 <?php
 use PHPMailer\PHPMailer\PHPMailer;
 
-$mailerPath = __DIR__ . DIRECTORY_SEPARATOR . 'PHPMailer-master' . DIRECTORY_SEPARATOR . 'src';
-require_once $mailerPath . DIRECTORY_SEPARATOR . 'Exception.php';
-require_once $mailerPath . DIRECTORY_SEPARATOR . 'PHPMailer.php';
-require_once $mailerPath . DIRECTORY_SEPARATOR . 'SMTP.php';
+require_once __DIR__ . '/../../vendor/autoload.php';
 
 $smtpUsername = getenv('SMTP_USERNAME');
 $smtpPassword = getenv('SMTP_PASSWORD');
