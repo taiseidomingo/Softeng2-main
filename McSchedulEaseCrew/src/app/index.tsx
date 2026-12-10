@@ -1,5 +1,9 @@
 
 import React, { useState } from 'react';
+
+import { Brand } from '@/constants/brand';
+import { useResponsive } from '@/hooks/use-responsive';
+import { showMessage } from '@/lib/dialogs';
 import {
   View,
   Text,
@@ -7,13 +11,11 @@ import {
   TouchableOpacity,
   StyleSheet,
   Image,
-  ImageBackground,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
   StatusBar,
   ActivityIndicator,
-  Alert,
 } from 'react-native';
 import * as SecureStore from '@/lib/secure-storage';
 import { API_ENDPOINTS } from '@/constants/api';
@@ -26,10 +28,11 @@ export default function LoginScreen() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const { isDesktop, isPhone } = useResponsive();
 
   const handleLogin = async () => {
     if (!email.trim() || !password) {
-      Alert.alert('Missing Information', 'Please enter your email and password.');
+      showMessage('Missing information', 'Enter your email and password to sign in.');
       return;
     }
 
@@ -52,15 +55,15 @@ export default function LoginScreen() {
       const data = await response.json();
 
       if (!response.ok || !data.success) {
-        Alert.alert(
-          'Login Failed',
-          data.message || 'Unable to sign in. Please try again.'
+        showMessage(
+          'Sign-in failed',
+          data.message || 'Check your email and password, then try again.'
         );
         return;
       }
 
       if (!data.token || !data.crew) {
-        Alert.alert('Login Error', 'Invalid server response.');
+        showMessage('Sign-in failed', 'The server sent an unexpected response.');
         return;
       }
 
@@ -68,146 +71,162 @@ export default function LoginScreen() {
       await SecureStore.setItemAsync('crew_auth_token', data.token);
 
       // Save crew information for the app session
-      await SecureStore.setItemAsync(
-        'crew_user',
-        JSON.stringify(data.crew)
-      );
+      await SecureStore.setItemAsync('crew_user', JSON.stringify(data.crew));
 
-      Alert.alert(
-  'Welcome!',
-  `Login successful. Welcome, ${data.crew.name}!`,
-  [
-    {
-      text: 'Continue',
-      onPress: () => router.replace('/dashboard'),
-    },
-  ]
-);
-
+      router.replace('/dashboard');
     } catch (error) {
       console.error('Login API Error:', error);
 
-      Alert.alert(
-        'Connection Error',
-        'Unable to connect to the server. Check that your phone and computer are connected to the same Wi-Fi and Apache is running.'
+      showMessage(
+        'Cannot reach the server',
+        'Check your internet connection and try again.'
       );
     } finally {
       setLoading(false);
     }
   };
 
+  const form = (
+    <View style={[styles.loginCard, isPhone && styles.loginCardPhone]}>
+      <Text style={styles.welcome}>Welcome back</Text>
+      <Text style={styles.subtitle}>Sign in with your crew account.</Text>
+
+      <View style={styles.inputGroup}>
+        <Text style={styles.label}>Email address</Text>
+        <TextInput
+          style={styles.input}
+          placeholder="name@example.com"
+          placeholderTextColor={Brand.faint}
+          value={email}
+          onChangeText={setEmail}
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="email-address"
+          textContentType="emailAddress"
+          autoComplete="email"
+          editable={!loading}
+          onSubmitEditing={handleLogin}
+        />
+      </View>
+
+      <View style={styles.inputGroup}>
+        <Text style={styles.label}>Password</Text>
+        <View style={styles.passwordContainer}>
+          <TextInput
+            style={styles.passwordInput}
+            placeholder="Your password"
+            placeholderTextColor={Brand.faint}
+            value={password}
+            onChangeText={setPassword}
+            secureTextEntry={!showPassword}
+            autoCapitalize="none"
+            textContentType="password"
+            autoComplete="current-password"
+            editable={!loading}
+            onSubmitEditing={handleLogin}
+          />
+          <TouchableOpacity
+            onPress={() => setShowPassword(!showPassword)}
+            disabled={loading}
+            accessibilityRole="button"
+            accessibilityLabel={showPassword ? 'Hide password' : 'Show password'}
+            style={styles.showPasswordButton}
+          >
+            <Text style={styles.showPassword}>{showPassword ? 'Hide' : 'Show'}</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      <TouchableOpacity
+        style={[styles.loginButton, loading && styles.loginButtonDisabled]}
+        activeOpacity={0.85}
+        onPress={handleLogin}
+        disabled={loading}
+        accessibilityRole="button"
+      >
+        {loading ? (
+          <ActivityIndicator color="#FFFFFF" />
+        ) : (
+          <Text style={styles.loginButtonText}>Sign in</Text>
+        )}
+      </TouchableOpacity>
+
+      <Text style={styles.footerNote}>
+        For McSchedulEase crew only. Ask your manager if you cannot sign in.
+      </Text>
+    </View>
+  );
+
   return (
-    <ImageBackground
-      source={require('../../assets/images/tabIcons/loginbg.jpg')}
-      style={styles.background}
-      resizeMode="cover"
-    >
+    <View style={styles.root}>
       <StatusBar barStyle="light-content" />
 
-      <View style={styles.overlay}>
-        <KeyboardAvoidingView
-          style={styles.flex}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      {/* Full-bleed background: an absolutely filled Image always covers the screen,
+          unlike ImageBackground on web which stopped at the photo's own size. */}
+      <Image
+        source={require('../../assets/images/tabIcons/loginbg.jpg')}
+        style={styles.backgroundImage}
+        resizeMode="cover"
+      />
+      <View style={[styles.scrim, isDesktop && styles.scrimDesktop]} />
+
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <ScrollView
+          contentContainerStyle={[
+            styles.scrollContent,
+            isPhone && styles.scrollContentPhone,
+          ]}
+          keyboardShouldPersistTaps="handled"
         >
-          <ScrollView
-            contentContainerStyle={styles.scrollContent}
-            keyboardShouldPersistTaps="handled"
-          >
-            <View style={styles.container}>
-              <View style={styles.brandContainer}>
-                <Image
-                  source={require('../../assets/images/logomcEase.jpg')}
-                  style={styles.logo}
-                  resizeMode="contain"
-                />
+          <View style={[styles.layout, isDesktop && styles.layoutDesktop]}>
+            <View style={[styles.brandContainer, isDesktop && styles.brandContainerDesktop]}>
+              <Image
+                source={require('../../assets/images/logomcEase.jpg')}
+                style={[styles.logo, isDesktop && styles.logoDesktop, isPhone && styles.logoPhone]}
+                resizeMode="cover"
+                accessibilityLabel="McSchedulEase logo"
+              />
 
-                <Text style={styles.brandName}>McSchedulEase</Text>
-
-                <Text style={styles.tagline}>
-                  SMART CREW SCHEDULING SYSTEM
-                </Text>
-              </View>
-
-              <View style={styles.loginCard}>
-                <Text style={styles.welcome}>Welcome Back!</Text>
-
-                <Text style={styles.subtitle}>
-                  Sign in to access your crew account.
-                </Text>
-
-                <View style={styles.inputGroup}>
-                  <Text style={styles.label}>Email Address</Text>
-
-                  <TextInput
-                    style={styles.input}
-                    placeholder="Enter your registered email"
-                    placeholderTextColor="#9A8F92"
-                    value={email}
-                    onChangeText={setEmail}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    keyboardType="email-address"
-                    textContentType="emailAddress"
-                    editable={!loading}
-                  />
-                </View>
-
-                <View style={styles.inputGroup}>
-                  <Text style={styles.label}>Password</Text>
-
-                  <View style={styles.passwordContainer}>
-                    <TextInput
-                      style={styles.passwordInput}
-                      placeholder="Enter your password"
-                      placeholderTextColor="#9A8F92"
-                      value={password}
-                      onChangeText={setPassword}
-                      secureTextEntry={!showPassword}
-                      autoCapitalize="none"
-                      textContentType="password"
-                      editable={!loading}
-                    />
-
-                    <TouchableOpacity
-                      onPress={() => setShowPassword(!showPassword)}
-                      disabled={loading}
-                    >
-                      <Text style={styles.showPassword}>
-                        {showPassword ? 'HIDE' : 'SHOW'}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-
-                <TouchableOpacity
-                  style={[
-                    styles.loginButton,
-                    loading && styles.loginButtonDisabled,
-                  ]}
-                  activeOpacity={0.85}
-                  onPress={handleLogin}
-                  disabled={loading}
-                >
-                  {loading ? (
-                    <ActivityIndicator color="#FFFFFF" />
-                  ) : (
-                    <Text style={styles.loginButtonText}>SIGN IN</Text>
-                  )}
-                </TouchableOpacity>
-
-                <Text style={styles.footerNote}>
-                  Authorized crew members only.
-                </Text>
-              </View>
-
-              <Text style={styles.copyright}>
-                © 2026 McSchedulEase. All rights reserved.
+              <Text
+                style={[
+                  styles.brandName,
+                  isDesktop && styles.brandNameDesktop,
+                  isPhone && styles.brandNamePhone,
+                ]}
+              >
+                McSchedulEase
               </Text>
+
+              <Text style={[styles.tagline, isDesktop && styles.taglineDesktop]}>
+                Your shifts, published and in one place.
+              </Text>
+
+              {isDesktop && (
+                <View style={styles.points}>
+                  {[
+                    'See this week and the whole month at a glance',
+                    'Check your station, shift time and break',
+                    'Print or save your schedule as PDF or Excel',
+                  ].map((point) => (
+                    <View key={point} style={styles.point}>
+                      <View style={styles.pointMark} />
+                      <Text style={styles.pointText}>{point}</Text>
+                    </View>
+                  ))}
+                </View>
+              )}
             </View>
-          </ScrollView>
-        </KeyboardAvoidingView>
-      </View>
-    </ImageBackground>
+
+            {form}
+          </View>
+
+          <Text style={styles.copyright}>© 2026 McSchedulEase. All rights reserved.</Text>
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </View>
   );
 }
 
@@ -215,140 +234,230 @@ const styles = StyleSheet.create({
   flex: {
     flex: 1,
   },
-  background: {
+  root: {
     flex: 1,
-    backgroundColor: '#4D101D',
+    backgroundColor: Brand.maroonDeep,
+    overflow: 'hidden',
   },
-  overlay: {
-    flex: 1,
-    backgroundColor: 'transparent',
+  backgroundImage: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    width: '100%',
+    height: '100%',
+  },
+  scrim: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(62, 13, 24, 0.45)',
+  },
+  scrimDesktop: {
+    backgroundColor: 'rgba(62, 13, 24, 0.55)',
   },
   scrollContent: {
     flexGrow: 1,
     justifyContent: 'center',
-    paddingVertical: 35,
-    paddingHorizontal: 22,
+    paddingTop: 48,
+    paddingBottom: 24,
+    paddingHorizontal: 32,
   },
-  container: {
-    width: '100%',
-    maxWidth: 440,
-    alignSelf: 'center',
+  scrollContentPhone: {
+    paddingTop: 36,
+    paddingHorizontal: 18,
+  },
+  layout: {
+    flexGrow: 1,
+    justifyContent: 'center',
     alignItems: 'center',
+    width: '100%',
+    maxWidth: 1120,
+    alignSelf: 'center',
+  },
+  layoutDesktop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 64,
   },
   brandContainer: {
     alignItems: 'center',
-    marginBottom: 27,
+    marginBottom: 28,
+  },
+  brandContainerDesktop: {
+    flex: 1,
+    alignItems: 'flex-start',
+    marginBottom: 0,
+    maxWidth: 560,
   },
   logo: {
-    width: 125,
-    height: 105,
-    marginBottom: 8,
+    width: 96,
+    height: 96,
+    borderRadius: 24,
+    marginBottom: 18,
+    borderWidth: 3,
+    borderColor: 'rgba(255,255,255,0.85)',
+  },
+  logoDesktop: {
+    width: 112,
+    height: 112,
+    borderRadius: 28,
+    marginBottom: 28,
+  },
+  logoPhone: {
+    width: 80,
+    height: 80,
+    borderRadius: 20,
+    marginBottom: 14,
   },
   brandName: {
-    fontSize: 29,
+    fontSize: 38,
     fontWeight: '900',
     color: '#FFFFFF',
-    letterSpacing: 0.5,
+    letterSpacing: -0.8,
+    textShadowColor: 'rgba(0,0,0,0.35)',
+    textShadowOffset: { width: 0, height: 2 },
+    textShadowRadius: 12,
+  },
+  brandNameDesktop: {
+    fontSize: 64,
+    letterSpacing: -2,
+    lineHeight: 68,
+  },
+  brandNamePhone: {
+    fontSize: 32,
   },
   tagline: {
-    color: '#FFF4C7',
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 2,
-    marginTop: 7,
+    color: Brand.butter,
+    fontSize: 16,
+    fontWeight: '600',
+    marginTop: 8,
+    textAlign: 'center',
+  },
+  taglineDesktop: {
+    fontSize: 22,
+    textAlign: 'left',
+    marginTop: 14,
+  },
+  points: {
+    marginTop: 36,
+    gap: 14,
+  },
+  point: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  pointMark: {
+    width: 22,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: Brand.mustard,
+  },
+  pointText: {
+    color: 'rgba(255,255,255,0.92)',
+    fontSize: 16,
   },
   loginCard: {
     width: '100%',
-    backgroundColor: 'rgba(255,255,255,0.94)',
-    borderRadius: 24,
-    padding: 25,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.7)',
+    maxWidth: 440,
+    backgroundColor: 'rgba(255,255,255,0.97)',
+    borderRadius: 22,
+    padding: 32,
+    borderTopWidth: 6,
+    borderTopColor: Brand.mustard,
     elevation: 10,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 5 },
-    shadowOpacity: 0.2,
-    shadowRadius: 12,
+    shadowColor: '#1A0509',
+    shadowOffset: { width: 0, height: 18 },
+    shadowOpacity: 0.35,
+    shadowRadius: 40,
+  },
+  loginCardPhone: {
+    padding: 22,
+    borderRadius: 18,
   },
   welcome: {
-    fontSize: 26,
+    fontSize: 28,
     fontWeight: '900',
-    color: '#701C2C',
-    marginBottom: 6,
+    color: Brand.maroon,
+    letterSpacing: -0.5,
   },
   subtitle: {
-    fontSize: 13,
-    color: '#6D6467',
+    fontSize: 15,
+    color: Brand.muted,
+    marginTop: 4,
     marginBottom: 26,
   },
   inputGroup: {
-    marginBottom: 19,
+    marginBottom: 18,
   },
   label: {
-    color: '#30262A',
-    fontSize: 13,
+    color: Brand.ink,
+    fontSize: 14,
     fontWeight: '700',
-    marginBottom: 9,
+    marginBottom: 8,
   },
   input: {
-    height: 52,
-    borderWidth: 1,
-    borderColor: 'rgba(112,28,44,0.20)',
+    height: 50,
+    borderWidth: 1.5,
+    borderColor: Brand.lineStrong,
     borderRadius: 12,
-    paddingHorizontal: 15,
-    fontSize: 14,
-    color: '#30262A',
+    paddingHorizontal: 14,
+    fontSize: 16,
+    color: Brand.ink,
     backgroundColor: '#FFFFFF',
   },
   passwordContainer: {
-    height: 52,
+    height: 50,
     flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(112,28,44,0.20)',
+    borderWidth: 1.5,
+    borderColor: Brand.lineStrong,
     borderRadius: 12,
-    paddingHorizontal: 15,
+    paddingLeft: 14,
     backgroundColor: '#FFFFFF',
   },
   passwordInput: {
     flex: 1,
-    fontSize: 14,
-    color: '#30262A',
+    minWidth: 0,
+    height: '100%',
+    fontSize: 16,
+    color: Brand.ink,
+  },
+  showPasswordButton: {
+    paddingHorizontal: 14,
+    height: '100%',
+    justifyContent: 'center',
   },
   showPassword: {
-    color: '#701C2C',
-    fontSize: 11,
-    fontWeight: '900',
-    paddingLeft: 10,
+    color: Brand.maroon,
+    fontSize: 14,
+    fontWeight: '800',
   },
   loginButton: {
-    height: 54,
-    backgroundColor: '#701C2C',
-    borderRadius: 13,
+    height: 52,
+    backgroundColor: Brand.maroon,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 8,
-    elevation: 4,
+    marginTop: 10,
   },
   loginButtonDisabled: {
     opacity: 0.65,
   },
   loginButtonText: {
     color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '900',
-    letterSpacing: 2,
+    fontSize: 17,
+    fontWeight: '800',
   },
   footerNote: {
-    color: '#6D6467',
-    fontSize: 11,
+    color: Brand.muted,
+    fontSize: 13,
+    lineHeight: 19,
     textAlign: 'center',
-    marginTop: 20,
+    marginTop: 18,
   },
   copyright: {
-    color: '#FFF4C7',
-    fontSize: 10,
+    color: 'rgba(255,244,199,0.8)',
+    fontSize: 12,
     textAlign: 'center',
-    marginTop: 27,
+    marginTop: 32,
   },
 });

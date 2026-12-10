@@ -2,13 +2,9 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
-  RefreshControl,
-  SafeAreaView,
-  ScrollView,
+  Pressable,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
 } from 'react-native';
 import * as SecureStore from '@/lib/secure-storage';
@@ -41,9 +37,10 @@ type ApiData = {
   schedules?: Schedule[];
 };
 
-const MAROON = '#701C2C';
-const YELLOW = '#F5C542';
-const PALE_YELLOW = '#FFF4C7';
+import CrewShell from '@/components/CrewShell';
+import { Brand, shiftColors } from '@/constants/brand';
+import { useResponsive } from '@/hooks/use-responsive';
+import { confirmAction, showMessage } from '@/lib/dialogs';
 
 function formatDate(date: Date) {
   const year = date.getFullYear();
@@ -132,6 +129,7 @@ export default function ScheduleScreen() {
   const [error, setError] = useState('');
 
   const today = formatDate(new Date());
+  const { isDesktop, isPhone } = useResponsive();
 
   const monthDates = useMemo(
     () => getMonthGrid(anchorDate),
@@ -152,6 +150,11 @@ export default function ScheduleScreen() {
       ? monthDates[monthDates.length - 1]
       : weekEnd;
 
+  // Compare dates as strings so the effect below only re-runs when the
+  // visible period really changes (Date objects are new on every render).
+  const visibleStartKey = formatDate(visibleStart);
+  const visibleEndKey = formatDate(visibleEnd);
+
   const loadSchedule = useCallback(async () => {
     try {
       setError('');
@@ -163,8 +166,8 @@ export default function ScheduleScreen() {
         return;
       }
 
-      const startDate = formatDate(visibleStart);
-      const endDate = formatDate(visibleEnd);
+      const startDate = visibleStartKey;
+      const endDate = visibleEndKey;
 
       const response = await fetch(
         `${API_URL}?start_date=${startDate}&end_date=${endDate}`,
@@ -200,7 +203,7 @@ export default function ScheduleScreen() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [visibleStart, visibleEnd]);
+  }, [visibleStartKey, visibleEndKey]);
 
   useEffect(() => {
     loadSchedule();
@@ -253,450 +256,439 @@ export default function ScheduleScreen() {
     setLoading(true);
   };
 
+  const handleLogout = async () => {
+    const confirmed = await confirmAction(
+      'Log out',
+      'Do you want to log out of McSchedulEase?',
+      'Log out'
+    );
+
+    if (!confirmed) return;
+
+    await SecureStore.deleteItemAsync('crew_auth_token');
+    await SecureStore.deleteItemAsync('crew_user');
+    router.replace('/');
+  };
+
+  const showComingSoon = (section: string) => {
+    showMessage(section, 'This section is not available yet.');
+  };
+
   const openScheduleDetails = (item: Schedule) => {
-    Alert.alert(
-      `${item.shift_type} Shift`,
-      `Date: ${formatDisplayDate(item.shift_date)}\n\n` +
-        `Time: ${formatTime(item.start_time)} - ${formatTime(item.end_time)}\n\n` +
-        `Station: ${item.station_name || 'Team Leader Support / Not assigned'}\n\n` +
-        `Break: ${item.break_minutes} minutes\n\n` +
-        `Notes: ${item.schedule_notes || 'No additional notes.'}`
+    showMessage(
+      `${item.shift_type} shift`,
+      `Date: ${formatDisplayDate(item.shift_date)}\n` +
+        `Time: ${formatTime(item.start_time)} – ${formatTime(item.end_time)}\n` +
+        `Station: ${item.station_name || 'Team leader support / not assigned'}\n` +
+        `Break: ${item.break_minutes} minutes\n` +
+        `Notes: ${item.schedule_notes || 'None'}`
     );
   };
 
   const renderDay = (date: Date, compact = false) => {
     const dateString = formatDate(date);
-    const hasSchedule = schedules.some(
-      item => item.shift_date === dateString
-    );
+    const daySchedules = schedules.filter(item => item.shift_date === dateString);
     const selected = selectedDate === dateString;
     const isToday = dateString === today;
+    const outside = compact && date.getMonth() !== anchorDate.getMonth();
 
     return (
-      <TouchableOpacity
+      <Pressable
         key={dateString}
-        style={[
+        style={({ hovered }: any) => [
+          styles.dayCell,
           compact ? styles.monthDay : styles.weekDay,
-          selected && styles.selectedDay,
+          compact && isDesktop && styles.monthDayDesktop,
+          hovered && !selected && styles.dayHover,
           isToday && !selected && styles.todayDay,
+          selected && styles.selectedDay,
         ]}
         onPress={() => setSelectedDate(dateString)}
+        accessibilityLabel={`${formatDisplayDate(dateString)}, ${daySchedules.length} shift${
+          daySchedules.length === 1 ? '' : 's'
+        }`}
       >
         {!compact && (
-          <Text style={[
-            styles.weekDayName,
-            selected && styles.selectedText,
-          ]}>
+          <Text style={[styles.weekDayName, selected && styles.selectedText]}>
             {date.toLocaleDateString('en-US', { weekday: 'short' })}
           </Text>
         )}
 
-        <Text style={[
-          compact ? styles.monthDayNumber : styles.weekDayNumber,
-          date.getMonth() !== anchorDate.getMonth() && compact
-            ? styles.outsideMonth
-            : null,
-          selected && styles.selectedText,
-        ]}>
+        <Text
+          style={[
+            compact ? styles.monthDayNumber : styles.weekDayNumber,
+            outside && styles.outsideMonth,
+            selected && styles.selectedText,
+          ]}
+        >
           {date.getDate()}
         </Text>
 
-        <View
-          style={[
-            styles.dayDot,
-            hasSchedule && styles.scheduleDot,
-            selected && styles.selectedDot,
-          ]}
-        />
-      </TouchableOpacity>
+        <View style={styles.dayMarks}>
+          {daySchedules.slice(0, 3).map(item => (
+            <View
+              key={item.id}
+              style={[
+                styles.dayMark,
+                { backgroundColor: selected ? Brand.mustard : shiftColors(item.shift_type).strong },
+              ]}
+            />
+          ))}
+        </View>
+
+        {!isPhone && daySchedules.length > 0 && (
+          <Text
+            numberOfLines={1}
+            style={[styles.dayShiftLabel, selected && styles.selectedSubText]}
+          >
+            {daySchedules[0].shift_type}
+          </Text>
+        )}
+      </Pressable>
     );
   };
 
-  if (loading && !refreshing) {
+  if (loading && !refreshing && schedules.length === 0 && !crewName && !error) {
     return (
-      <SafeAreaView style={styles.centered}>
-        <ActivityIndicator size="large" color={MAROON} />
-        <Text style={styles.loadingText}>Loading your schedule...</Text>
-      </SafeAreaView>
+      <View style={styles.centered}>
+        <ActivityIndicator size="large" color={Brand.maroon} />
+        <Text style={styles.loadingText}>Loading your schedule…</Text>
+      </View>
     );
   }
 
-  return (
-    <SafeAreaView style={styles.container}>
-      <ScrollView
-        contentContainerStyle={styles.content}
-        refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} />
-        }
-      >
-        <View style={styles.header}>
-          <TouchableOpacity
-            style={styles.backButton}
-            onPress={() => router.replace('/dashboard')}
+  const periodTitle =
+    calendarView === 'month'
+      ? anchorDate.toLocaleDateString('en-PH', { month: 'long', year: 'numeric' })
+      : `${weekStart.toLocaleDateString('en-PH', {
+          month: 'short',
+          day: 'numeric',
+        })} – ${weekEnd.toLocaleDateString('en-PH', {
+          month: 'short',
+          day: 'numeric',
+          year: 'numeric',
+        })}`;
+
+  const calendarCard = (
+    <View style={styles.card}>
+      <View style={styles.calendarToolbar}>
+        <View style={styles.calendarHeader}>
+          <Pressable
+            style={styles.arrowButton}
+            onPress={() => changePeriod(-1)}
+            accessibilityLabel="Previous"
           >
-            <Text style={styles.backText}>‹</Text>
-          </TouchableOpacity>
-
-          <View style={styles.headerTitle}>
-            <Text style={styles.brand}>McSchedulEase</Text>
-            <Text style={styles.subtitle}>CREW WORKSPACE</Text>
-          </View>
-
-          <View style={styles.headerIcon}>
-            <Text style={styles.headerIconText}>▦</Text>
-          </View>
-        </View>
-
-        <View style={styles.headingSection}>
-          <Text style={styles.greeting}>
-            {crewName ? `Hello, ${crewName}!` : 'Hello, Crew!'}
+            <Text style={styles.arrowText}>‹</Text>
+          </Pressable>
+          <Text style={[styles.calendarTitle, isPhone && styles.calendarTitlePhone]}>
+            {periodTitle}
           </Text>
-          <Text style={styles.pageTitle}>My Schedule</Text>
-          <Text style={styles.description}>
-            View your published crew schedule.
-          </Text>
+          <Pressable
+            style={styles.arrowButton}
+            onPress={() => changePeriod(1)}
+            accessibilityLabel="Next"
+          >
+            <Text style={styles.arrowText}>›</Text>
+          </Pressable>
+          {loading && <ActivityIndicator size="small" color={Brand.maroon} />}
         </View>
 
-        <View style={styles.statsRow}>
-          <View style={styles.statCard}>
-            <Text style={styles.statIcon}>◷</Text>
-            <Text style={styles.statValue}>{weeklyHours.toFixed(1)}</Text>
-            <Text style={styles.statLabel}>Scheduled this week (hrs)</Text>
-          </View>
-
-          <View style={styles.statCard}>
-            <Text style={styles.statIcon}>▦</Text>
-            <Text style={styles.statValue}>{shiftCount}</Text>
-            <Text style={styles.statLabel}>Assigned shifts this week</Text>
-          </View>
-        </View>
-
-        <View style={styles.calendarCard}>
-          <View style={styles.viewToggle}>
-            <TouchableOpacity
-              style={[
-                styles.toggleButton,
-                calendarView === 'week' && styles.activeToggle,
-              ]}
-              onPress={() => changeView('week')}
-            >
-              <Text style={[
-                styles.toggleText,
-                calendarView === 'week' && styles.activeToggleText,
-              ]}>
-                Weekly
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.toggleButton,
-                calendarView === 'month' && styles.activeToggle,
-              ]}
-              onPress={() => changeView('month')}
-            >
-              <Text style={[
-                styles.toggleText,
-                calendarView === 'month' && styles.activeToggleText,
-              ]}>
-                Monthly
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.calendarHeader}>
-            <TouchableOpacity
-              style={styles.arrowButton}
-              onPress={() => changePeriod(-1)}
-            >
-              <Text style={styles.arrowText}>‹</Text>
-            </TouchableOpacity>
-
-            <Text style={styles.calendarTitle}>
-              {calendarView === 'month'
-                ? anchorDate.toLocaleDateString('en-PH', {
-                    month: 'long',
-                    year: 'numeric',
-                  })
-                : `${weekStart.toLocaleDateString('en-PH', {
-                    month: 'short',
-                    day: 'numeric',
-                  })} – ${weekEnd.toLocaleDateString('en-PH', {
-                    month: 'short',
-                    day: 'numeric',
-                    year: 'numeric',
-                  })}`}
-            </Text>
-
-            <TouchableOpacity
-              style={styles.arrowButton}
-              onPress={() => changePeriod(1)}
-            >
-              <Text style={styles.arrowText}>›</Text>
-            </TouchableOpacity>
-          </View>
-
-          <View style={styles.calendarGrid}>
-            {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => (
-              <View key={day} style={styles.weekdayHeading}>
-                <Text style={styles.weekdayText}>{day}</Text>
-              </View>
-            ))}
-
-            {calendarView === 'month'
-              ? monthDates.map(date => renderDay(date, true))
-              : Array.from({ length: 7 }, (_, index) => {
-                  const date = new Date(weekStart);
-                  date.setDate(date.getDate() + index);
-                  return renderDay(date, false);
-                })}
-          </View>
-
-          <View style={styles.legend}>
-            <View style={styles.legendDot} />
-            <Text style={styles.legendText}>Published shift</Text>
-            <View style={styles.todayLegendDot} />
-            <Text style={styles.legendText}>Today</Text>
-          </View>
-        </View>
-
-        <View style={styles.scheduleSection}>
-          <Text style={styles.sectionTitle}>Schedule for</Text>
-          <Text style={styles.selectedDate}>
-            {formatDisplayDate(selectedDate)}
-          </Text>
-
-          {error ? (
-            <View style={styles.errorCard}>
-              <Text style={styles.errorTitle}>Unable to load schedule</Text>
-              <Text style={styles.errorText}>{error}</Text>
-              <TouchableOpacity
-                style={styles.retryButton}
-                onPress={() => {
-                  setLoading(true);
-                  loadSchedule();
-                }}
+        <View style={styles.viewToggle}>
+          {(['week', 'month'] as CalendarView[]).map(view => {
+            const active = calendarView === view;
+            return (
+              <Pressable
+                key={view}
+                style={[styles.toggleButton, active && styles.activeToggle]}
+                onPress={() => changeView(view)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
               >
-                <Text style={styles.retryText}>Try Again</Text>
-              </TouchableOpacity>
-            </View>
-          ) : selectedSchedules.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <Text style={styles.emptyIcon}>☀</Text>
-              <Text style={styles.emptyTitle}>No Published Shift</Text>
-              <Text style={styles.emptyText}>
-                No published shift on this date. No assigned shift is shown as
-                a rest / unassigned day.
-              </Text>
-            </View>
-          ) : (
-            selectedSchedules.map(item => (
-              <TouchableOpacity
-                key={item.id}
-                style={styles.scheduleCard}
-                onPress={() => openScheduleDetails(item)}
-              >
-                <View style={styles.scheduleTop}>
-                  <View style={styles.shiftBadge}>
-                    <Text style={styles.shiftBadgeText}>
-                      {item.shift_type}
-                    </Text>
-                  </View>
-                  <Text style={styles.publishedLabel}>Published</Text>
+                <Text style={[styles.toggleText, active && styles.activeToggleText]}>
+                  {view === 'week' ? 'Week' : 'Month'}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+
+      <View style={styles.calendarGrid}>
+        {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => (
+          <View key={day} style={styles.weekdayHeading}>
+            <Text style={styles.weekdayText}>{isPhone ? day.charAt(0) : day}</Text>
+          </View>
+        ))}
+
+        {calendarView === 'month'
+          ? monthDates.map(date => renderDay(date, true))
+          : Array.from({ length: 7 }, (_, index) => {
+              const date = new Date(weekStart);
+              date.setDate(date.getDate() + index);
+              return renderDay(date, false);
+            })}
+      </View>
+
+      <View style={styles.legend}>
+        <View style={[styles.legendSwatch, { backgroundColor: Brand.maroon }]} />
+        <Text style={styles.legendText}>Selected day</Text>
+        <View style={[styles.legendSwatch, styles.legendToday]} />
+        <Text style={styles.legendText}>Today</Text>
+        <View style={[styles.legendBar, { backgroundColor: shiftColors('morning').strong }]} />
+        <Text style={styles.legendText}>Published shift</Text>
+      </View>
+    </View>
+  );
+
+  const dayPanel = (
+    <View style={styles.scheduleSection}>
+      <Text style={styles.sectionTitle}>{formatDisplayDate(selectedDate)}</Text>
+      <Text style={styles.selectedDate}>
+        {selectedSchedules.length === 0
+          ? 'No published shift'
+          : `${selectedSchedules.length} published shift${selectedSchedules.length === 1 ? '' : 's'}`}
+      </Text>
+
+      {error ? (
+        <View style={styles.errorCard}>
+          <Text style={styles.errorTitle}>Your schedule did not load</Text>
+          <Text style={styles.errorText}>{error}</Text>
+          <Pressable
+            style={styles.retryButton}
+            onPress={() => {
+              setLoading(true);
+              loadSchedule();
+            }}
+          >
+            <Text style={styles.retryText}>Try again</Text>
+          </Pressable>
+        </View>
+      ) : selectedSchedules.length === 0 ? (
+        <View style={styles.emptyCard}>
+          <Text style={styles.emptyTitle}>Rest day</Text>
+          <Text style={styles.emptyText}>
+            Days without a published shift are rest or unassigned days. Pick another
+            date in the calendar to see its shift.
+          </Text>
+        </View>
+      ) : (
+        selectedSchedules.map(item => {
+          const colors = shiftColors(item.shift_type);
+          return (
+            <Pressable
+              key={item.id}
+              style={({ hovered }: any) => [
+                styles.scheduleCard,
+                { borderLeftColor: colors.strong },
+                hovered && styles.scheduleCardHover,
+              ]}
+              onPress={() => openScheduleDetails(item)}
+              accessibilityRole="button"
+            >
+              <View style={styles.scheduleTop}>
+                <View style={[styles.shiftBadge, { backgroundColor: colors.soft }]}>
+                  <Text style={[styles.shiftBadgeText, { color: colors.strong }]}>
+                    {item.shift_type}
+                  </Text>
                 </View>
+                <Text style={styles.publishedLabel}>Published</Text>
+              </View>
 
-                <Text style={styles.scheduleTime}>
-                  {formatTime(item.start_time)} – {formatTime(item.end_time)}
-                </Text>
+              <Text style={styles.scheduleTime}>
+                {formatTime(item.start_time)} – {formatTime(item.end_time)}
+              </Text>
 
-                <Text style={styles.stationName}>
-                  {item.station_name || 'Team Leader Support / Not assigned'}
-                </Text>
+              <View style={styles.scheduleFacts}>
+                <View style={styles.scheduleFact}>
+                  <Text style={styles.factLabel}>Station</Text>
+                  <Text style={styles.factValue}>
+                    {item.station_name || 'Team leader support'}
+                  </Text>
+                </View>
+                <View style={styles.scheduleFact}>
+                  <Text style={styles.factLabel}>Break</Text>
+                  <Text style={styles.factValue}>{item.break_minutes} min</Text>
+                </View>
+              </View>
 
-                <Text style={styles.detailsHint}>
-                  Tap to view shift details →
-                </Text>
-              </TouchableOpacity>
-            ))
-          )}
-        </View>
+              {!!item.schedule_notes && (
+                <Text style={styles.notes}>{item.schedule_notes}</Text>
+              )}
+            </Pressable>
+          );
+        })
+      )}
+    </View>
+  );
 
-        <View style={styles.footer}>
-          <Text style={styles.footerText}>
-            McSchedulEase • Crew Portal
+  return (
+    <CrewShell
+      title="My schedule"
+      subtitle="Your published shifts. Select a day to see its details."
+      crewName={crewName}
+      onLogout={handleLogout}
+      onComingSoon={showComingSoon}
+      refreshing={refreshing}
+      onRefresh={onRefresh}
+    >
+      <View style={[styles.statsRow, isPhone && styles.statsRowPhone]}>
+        <View style={styles.statCard}>
+          <Text style={[styles.statValue, isPhone && styles.statValuePhone]}>
+            {weeklyHours.toFixed(1)}
+            <Text style={styles.statUnit}> hrs</Text>
           </Text>
+          <Text style={styles.statLabel}>Work hours in the selected week</Text>
         </View>
-      </ScrollView>
-    </SafeAreaView>
+        <View style={styles.statCard}>
+          <Text style={[styles.statValue, isPhone && styles.statValuePhone]}>
+            {shiftCount}
+            <Text style={styles.statUnit}> {shiftCount === 1 ? 'shift' : 'shifts'}</Text>
+          </Text>
+          <Text style={styles.statLabel}>Assigned in the selected week</Text>
+        </View>
+      </View>
+
+      <View style={[styles.layout, isDesktop && styles.layoutDesktop]}>
+        <View style={styles.calendarColumn}>{calendarCard}</View>
+        <View style={[styles.detailColumn, isDesktop && styles.detailColumnDesktop]}>
+          {dayPanel}
+        </View>
+      </View>
+    </CrewShell>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#FFF9F5',
-  },
-  content: {
-    padding: 20,
-    paddingBottom: 35,
-  },
   centered: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: '#FFF9F5',
+    backgroundColor: Brand.paper,
   },
   loadingText: {
     marginTop: 12,
-    color: MAROON,
-    fontWeight: '600',
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 25,
-  },
-  backButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 12,
-    backgroundColor: PALE_YELLOW,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  backText: {
-    color: MAROON,
-    fontSize: 32,
-    lineHeight: 36,
-  },
-  headerTitle: {
-    flex: 1,
-    marginLeft: 12,
-  },
-  brand: {
-    fontSize: 19,
-    fontWeight: '900',
-    color: MAROON,
-  },
-  subtitle: {
-    fontSize: 9,
-    color: '#8A777B',
-    letterSpacing: 2,
-    marginTop: 2,
-  },
-  headerIcon: {
-    width: 42,
-    height: 42,
-    backgroundColor: MAROON,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerIconText: {
-    fontSize: 22,
-    color: YELLOW,
-  },
-  headingSection: {
-    marginBottom: 20,
-  },
-  greeting: {
-    fontSize: 14,
-    color: '#8A777B',
-  },
-  pageTitle: {
-    fontSize: 29,
-    fontWeight: '900',
-    color: MAROON,
-    marginTop: 4,
-  },
-  description: {
-    color: '#75696C',
-    marginTop: 5,
-    fontSize: 13,
+    color: Brand.muted,
+    fontSize: 15,
   },
   statsRow: {
     flexDirection: 'row',
+    gap: 16,
+    marginBottom: 24,
+  },
+  statsRowPhone: {
     gap: 12,
-    marginBottom: 20,
+    marginBottom: 18,
   },
   statCard: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 15,
+    minWidth: 0,
+    backgroundColor: Brand.surface,
+    borderRadius: 18,
+    padding: 18,
     borderWidth: 1,
-    borderColor: '#F0E4E0',
-  },
-  statIcon: {
-    color: MAROON,
-    fontSize: 21,
+    borderColor: Brand.line,
   },
   statValue: {
-    fontSize: 26,
+    fontSize: 32,
     fontWeight: '900',
-    color: MAROON,
-    marginTop: 8,
+    color: Brand.maroon,
+    letterSpacing: -1,
+  },
+  statValuePhone: {
+    fontSize: 24,
+  },
+  statUnit: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: Brand.maroonSoft,
+    letterSpacing: 0,
   },
   statLabel: {
-    color: '#75696C',
-    fontSize: 10,
-    marginTop: 3,
-  },
-  calendarCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 18,
-    padding: 15,
-    borderWidth: 1,
-    borderColor: '#F0E4E0',
-    marginBottom: 25,
-  },
-  viewToggle: {
-    flexDirection: 'row',
-    backgroundColor: '#F7EFEB',
-    borderRadius: 10,
-    padding: 4,
-    marginBottom: 18,
-  },
-  toggleButton: {
-    flex: 1,
-    paddingVertical: 10,
-    alignItems: 'center',
-    borderRadius: 8,
-  },
-  activeToggle: {
-    backgroundColor: MAROON,
-  },
-  toggleText: {
-    color: '#75696C',
-    fontWeight: '700',
+    color: Brand.muted,
     fontSize: 13,
+    marginTop: 4,
   },
-  activeToggleText: {
-    color: '#FFFFFF',
+  layout: {
+    gap: 24,
+  },
+  layoutDesktop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+  },
+  calendarColumn: {
+    flex: 1,
+    minWidth: 0,
+  },
+  detailColumn: {},
+  detailColumnDesktop: {
+    width: 380,
+  },
+  card: {
+    backgroundColor: Brand.surface,
+    borderRadius: 18,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: Brand.line,
+  },
+  calendarToolbar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginBottom: 14,
   },
   calendarHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 18,
+    gap: 10,
   },
   calendarTitle: {
-    color: MAROON,
-    fontSize: 17,
-    fontWeight: '900',
+    color: Brand.ink,
+    fontSize: 18,
+    fontWeight: '800',
+    minWidth: 150,
+    textAlign: 'center',
+  },
+  calendarTitlePhone: {
+    fontSize: 16,
+    minWidth: 0,
   },
   arrowButton: {
-    width: 34,
-    height: 34,
+    width: 36,
+    height: 36,
     borderRadius: 10,
-    backgroundColor: PALE_YELLOW,
+    backgroundColor: Brand.butter,
     alignItems: 'center',
     justifyContent: 'center',
   },
   arrowText: {
-    fontSize: 25,
-    color: MAROON,
-    lineHeight: 29,
+    fontSize: 24,
+    color: Brand.maroon,
+    fontWeight: '800',
+    lineHeight: 26,
+  },
+  viewToggle: {
+    flexDirection: 'row',
+    backgroundColor: '#F4ECE4',
+    borderRadius: 10,
+    padding: 3,
+  },
+  toggleButton: {
+    paddingVertical: 7,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+  },
+  activeToggle: {
+    backgroundColor: Brand.maroon,
+  },
+  toggleText: {
+    color: Brand.muted,
+    fontWeight: '700',
+    fontSize: 14,
+  },
+  activeToggleText: {
+    color: '#FFFFFF',
   },
   calendarGrid: {
     flexDirection: 'row',
@@ -705,141 +697,152 @@ const styles = StyleSheet.create({
   weekdayHeading: {
     width: '14.2857%',
     alignItems: 'center',
-    paddingVertical: 9,
+    paddingVertical: 8,
   },
   weekdayText: {
-    color: '#817477',
-    fontSize: 11,
+    color: Brand.muted,
+    fontSize: 13,
     fontWeight: '700',
+  },
+  dayCell: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: 'transparent',
   },
   monthDay: {
     width: '14.2857%',
-    height: 52,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 9,
-    marginVertical: 2,
+    height: 58,
+  },
+  monthDayDesktop: {
+    height: 86,
+  },
+  weekDay: {
+    width: '14.2857%',
+    height: 110,
+  },
+  dayHover: {
+    backgroundColor: '#FFF8E6',
   },
   monthDayNumber: {
-    color: '#30262A',
-    fontSize: 14,
+    color: Brand.ink,
+    fontSize: 15,
     fontWeight: '700',
   },
   outsideMonth: {
     color: '#C8BFC0',
   },
-  weekDay: {
-    width: '14.2857%',
-    height: 75,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 10,
-  },
   weekDayName: {
-    fontSize: 10,
-    color: '#817477',
+    fontSize: 12,
+    color: Brand.muted,
     fontWeight: '600',
-    marginBottom: 8,
+    marginBottom: 6,
   },
   weekDayNumber: {
-    fontSize: 16,
-    color: '#30262A',
+    fontSize: 20,
+    color: Brand.ink,
     fontWeight: '800',
   },
   selectedDay: {
-    backgroundColor: MAROON,
+    backgroundColor: Brand.maroon,
   },
   todayDay: {
-    borderWidth: 1,
-    borderColor: MAROON,
+    borderColor: Brand.today,
   },
   selectedText: {
     color: '#FFFFFF',
   },
-  dayDot: {
-    width: 5,
+  selectedSubText: {
+    color: Brand.butter,
+  },
+  dayMarks: {
+    flexDirection: 'row',
+    gap: 3,
     height: 5,
-    borderRadius: 3,
-    backgroundColor: 'transparent',
     marginTop: 6,
   },
-  scheduleDot: {
-    backgroundColor: YELLOW,
+  dayMark: {
+    width: 12,
+    height: 5,
+    borderRadius: 3,
   },
-  selectedDot: {
-    backgroundColor: YELLOW,
+  dayShiftLabel: {
+    color: Brand.muted,
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 5,
+    paddingHorizontal: 2,
   },
   legend: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
-    marginTop: 15,
-    gap: 7,
+    marginTop: 14,
+    gap: 8,
   },
-  legendDot: {
-    width: 7,
-    height: 7,
+  legendSwatch: {
+    width: 12,
+    height: 12,
     borderRadius: 4,
-    backgroundColor: YELLOW,
   },
-  todayLegendDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: MAROON,
-    marginLeft: 12,
+  legendToday: {
+    borderWidth: 2,
+    borderColor: Brand.today,
+    marginLeft: 8,
+  },
+  legendBar: {
+    width: 14,
+    height: 5,
+    borderRadius: 3,
+    marginLeft: 8,
   },
   legendText: {
-    fontSize: 10,
-    color: '#817477',
+    fontSize: 13,
+    color: Brand.muted,
   },
-  scheduleSection: {
-    marginBottom: 15,
-  },
+  scheduleSection: {},
   sectionTitle: {
-    fontSize: 18,
-    fontWeight: '900',
-    color: MAROON,
+    fontSize: 20,
+    fontWeight: '800',
+    color: Brand.ink,
   },
   selectedDate: {
-    color: '#817477',
-    fontSize: 12,
-    marginTop: 5,
+    color: Brand.muted,
+    fontSize: 14,
+    marginTop: 3,
     marginBottom: 14,
   },
   emptyCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 25,
-    alignItems: 'center',
+    backgroundColor: Brand.surface,
+    borderRadius: 18,
+    padding: 22,
     borderWidth: 1,
-    borderColor: '#F0E4E0',
-  },
-  emptyIcon: {
-    fontSize: 32,
-    color: YELLOW,
+    borderColor: Brand.line,
+    borderStyle: 'dashed',
   },
   emptyTitle: {
-    color: MAROON,
-    fontSize: 16,
+    color: Brand.maroon,
+    fontSize: 17,
     fontWeight: '800',
-    marginTop: 10,
   },
   emptyText: {
-    color: '#817477',
-    fontSize: 12,
-    textAlign: 'center',
+    color: Brand.muted,
+    fontSize: 14,
     marginTop: 6,
-    lineHeight: 19,
+    lineHeight: 21,
   },
   scheduleCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 17,
+    backgroundColor: Brand.surface,
+    borderRadius: 18,
+    padding: 20,
     marginBottom: 12,
-    borderLeftWidth: 5,
-    borderLeftColor: YELLOW,
+    borderLeftWidth: 6,
     borderWidth: 1,
-    borderColor: '#F0E4E0',
+    borderColor: Brand.line,
+  },
+  scheduleCardHover: {
+    borderColor: Brand.lineStrong,
   },
   scheduleTop: {
     flexDirection: 'row',
@@ -847,71 +850,81 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   shiftBadge: {
-    backgroundColor: PALE_YELLOW,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
   },
   shiftBadgeText: {
-    color: MAROON,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '800',
   },
   publishedLabel: {
-    color: '#398052',
-    fontSize: 10,
+    color: Brand.success,
+    fontSize: 13,
     fontWeight: '700',
   },
   scheduleTime: {
-    color: MAROON,
-    fontSize: 20,
+    color: Brand.ink,
+    fontSize: 24,
     fontWeight: '900',
-    marginTop: 15,
+    letterSpacing: -0.5,
+    marginTop: 14,
   },
-  stationName: {
-    color: '#75696C',
-    fontSize: 13,
-    marginTop: 6,
+  scheduleFacts: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 14,
   },
-  detailsHint: {
-    color: '#A08B8F',
-    fontSize: 10,
-    marginTop: 13,
+  scheduleFact: {
+    flex: 1,
+    backgroundColor: '#FAF6F1',
+    borderRadius: 10,
+    padding: 12,
+  },
+  factLabel: {
+    color: Brand.muted,
+    fontSize: 12,
+  },
+  factValue: {
+    color: Brand.ink,
+    fontSize: 14,
+    fontWeight: '700',
+    marginTop: 2,
+  },
+  notes: {
+    color: Brand.muted,
+    fontSize: 14,
+    lineHeight: 20,
+    marginTop: 12,
   },
   errorCard: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: Brand.surface,
     borderWidth: 1,
     borderColor: '#E8B7B7',
-    borderRadius: 16,
+    borderRadius: 18,
     padding: 20,
   },
   errorTitle: {
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '800',
-    color: MAROON,
+    color: Brand.danger,
   },
   errorText: {
-    color: '#75696C',
-    fontSize: 12,
-    marginTop: 7,
+    color: Brand.muted,
+    fontSize: 14,
+    marginTop: 6,
+    lineHeight: 20,
   },
   retryButton: {
-    backgroundColor: MAROON,
+    backgroundColor: Brand.maroon,
     borderRadius: 10,
     padding: 12,
     alignItems: 'center',
-    marginTop: 15,
+    marginTop: 14,
   },
   retryText: {
     color: '#FFFFFF',
     fontWeight: '800',
-  },
-  footer: {
-    alignItems: 'center',
-    paddingVertical: 20,
-  },
-  footerText: {
-    color: '#A08B8F',
-    fontSize: 11,
+    fontSize: 14,
   },
 });

@@ -1,98 +1,123 @@
-
 import React from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  Modal,
-  Pressable,
-  ScrollView,
-} from 'react-native';
-import { router } from 'expo-router';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { router, usePathname } from 'expo-router';
 
-type Props = {
-  visible: boolean;
-  onClose: () => void;
-  onLogout: () => void;
-};
+import { Brand } from '@/constants/brand';
 
-const menuItems = [
-  { label: 'Dashboard', icon: '⌂', route: '/dashboard' as const },
-  { label: 'My Schedule', icon: '▦', route: '/schedule' as const },
+type Route = '/dashboard' | '/schedule';
+
+type MenuItem = { label: string; icon: string; route?: Route };
+
+const menuItems: MenuItem[] = [
+  { label: 'Dashboard', icon: '⌂', route: '/dashboard' },
+  { label: 'My Schedule', icon: '▦', route: '/schedule' },
   { label: 'Availability', icon: '◷' },
-  { label: 'Notifications', icon: '♧' },
-  { label: 'Leave / Day-Off Requests', icon: '✓' },
-  { label: 'My Profile', icon: '♙' },
+  { label: 'Notifications', icon: '✉' },
+  { label: 'Leave / day-off requests', icon: '✓' },
+  { label: 'My profile', icon: '☺' },
   { label: 'Settings', icon: '⚙' },
 ];
 
-export default function CrewSidebar({
-  visible,
-  onClose,
-  onLogout,
-}: Props) {
-  const navigateTo = (route: '/dashboard' | '/schedule') => {
-    onClose();
-    router.push(route);
-  };
+type PanelProps = {
+  onNavigate?: () => void;
+  onClose?: () => void;
+  onLogout: () => void;
+  onComingSoon?: (section: string) => void;
+};
+
+/** The menu itself. Rendered inline on desktop and inside a drawer on smaller screens. */
+export function SidebarPanel({ onNavigate, onClose, onLogout, onComingSoon }: PanelProps) {
+  const pathname = usePathname();
 
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
-    >
-      <View style={styles.overlay}>
-        <Pressable style={styles.backdrop} onPress={onClose} />
-
-        <View style={styles.sidebar}>
-          <View style={styles.sidebarHeader}>
-            <View>
-              <Text style={styles.brand}>McSchedulEase</Text>
-              <Text style={styles.subtitle}>CREW PORTAL</Text>
-            </View>
-
-            <Pressable onPress={onClose}>
-              <Text style={styles.closeButton}>×</Text>
-            </Pressable>
-          </View>
-
-          <ScrollView style={styles.menu}>
-            <Text style={styles.menuHeading}>MAIN MENU</Text>
-
-            {menuItems.map((item) => (
-              <Pressable
-                key={item.label}
-                style={styles.menuItem}
-                onPress={() => {
-                  if (item.route) {
-                    navigateTo(item.route);
-                  } else {
-                    onClose();
-                  }
-                }}
-              >
-                <Text style={styles.menuIcon}>{item.icon}</Text>
-                <Text style={styles.menuLabel}>{item.label}</Text>
-              </Pressable>
-            ))}
-          </ScrollView>
-
-          <View style={styles.bottomSection}>
-            <Pressable
-              style={styles.logoutButton}
-              onPress={onLogout}
-            >
-              <Text style={styles.logoutIcon}>↪</Text>
-              <Text style={styles.logoutText}>Logout</Text>
-            </Pressable>
-
-            <Text style={styles.version}>
-              McSchedulEase • Crew Portal
-            </Text>
-          </View>
+    <View style={styles.panel}>
+      <View style={styles.panelHeader}>
+        <View style={styles.brandMark}>
+          <Text style={styles.brandMarkText}>M</Text>
         </View>
+        <View style={styles.brandText}>
+          <Text style={styles.brand}>McSchedulEase</Text>
+          <Text style={styles.subtitle}>Crew portal</Text>
+        </View>
+        {onClose && (
+          <Pressable
+            onPress={onClose}
+            accessibilityRole="button"
+            accessibilityLabel="Close menu"
+            style={styles.closeButton}
+          >
+            <Text style={styles.closeText}>×</Text>
+          </Pressable>
+        )}
+      </View>
+
+      <ScrollView style={styles.menu} contentContainerStyle={styles.menuContent}>
+        {menuItems.map((item) => {
+          const active = !!item.route && pathname === item.route;
+          return (
+            <Pressable
+              key={item.label}
+              accessibilityRole="link"
+              accessibilityState={{ selected: active }}
+              style={({ hovered, pressed }: any) => [
+                styles.menuItem,
+                (hovered || pressed) && styles.menuItemHover,
+                active && styles.menuItemActive,
+              ]}
+              onPress={() => {
+                onNavigate?.();
+                if (item.route) {
+                  if (!active) router.replace(item.route);
+                } else {
+                  onComingSoon?.(item.label);
+                }
+              }}
+            >
+              <Text style={[styles.menuIcon, active && styles.menuIconActive]}>
+                {item.icon}
+              </Text>
+              <Text style={[styles.menuLabel, active && styles.menuLabelActive]}>
+                {item.label}
+              </Text>
+              {!item.route && <Text style={styles.soon}>Soon</Text>}
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
+      <View style={styles.bottomSection}>
+        <Pressable
+          style={({ hovered }: any) => [styles.logoutButton, hovered && styles.menuItemHover]}
+          onPress={onLogout}
+          accessibilityRole="button"
+        >
+          <Text style={styles.logoutIcon}>↩</Text>
+          <Text style={styles.logoutText}>Log out</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+type Props = PanelProps & {
+  visible: boolean;
+  onClose: () => void;
+};
+
+/** Slide-in drawer used on phones and tablets. */
+export default function CrewSidebar({ visible, onClose, onLogout, onComingSoon }: Props) {
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.overlay}>
+        <View style={styles.drawer}>
+          <SidebarPanel
+            onClose={onClose}
+            onNavigate={onClose}
+            onLogout={onLogout}
+            onComingSoon={onComingSoon}
+          />
+        </View>
+        <Pressable style={styles.backdrop} onPress={onClose} accessibilityLabel="Close menu" />
       </View>
     </Modal>
   );
@@ -102,104 +127,123 @@ const styles = StyleSheet.create({
   overlay: {
     flex: 1,
     flexDirection: 'row',
-    backgroundColor: 'rgba(0,0,0,0.45)',
+    backgroundColor: 'rgba(30, 8, 14, 0.5)',
   },
-  backdrop: {
-    flex: 1,
-  },
-  sidebar: {
-    width: '82%',
-    maxWidth: 330,
-    backgroundColor: '#FFF8F0',
+  backdrop: { flex: 1 },
+  drawer: {
+    width: '84%',
+    maxWidth: 300,
     height: '100%',
-    paddingTop: 55,
-    paddingHorizontal: 20,
-    elevation: 12,
   },
-  sidebarHeader: {
+  panel: {
+    flex: 1,
+    backgroundColor: Brand.maroonDeep,
+    paddingTop: 22,
+  },
+  panelHeader: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: '#701C2C',
-    marginHorizontal: -20,
-    marginTop: -55,
-    paddingHorizontal: 22,
-    paddingTop: 65,
-    paddingBottom: 25,
+    paddingHorizontal: 20,
+    paddingBottom: 22,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.08)',
   },
-  brand: {
-    color: '#FFFFFF',
-    fontSize: 21,
+  brandMark: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    backgroundColor: Brand.mustard,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  brandMarkText: {
+    color: Brand.maroon,
+    fontSize: 20,
     fontWeight: '900',
   },
-  subtitle: {
-    color: '#F5C542',
-    fontSize: 10,
+  brandText: { flex: 1, marginLeft: 12 },
+  brand: {
+    color: '#FFFFFF',
+    fontSize: 17,
     fontWeight: '800',
-    letterSpacing: 2,
-    marginTop: 5,
+  },
+  subtitle: {
+    color: Brand.mustard,
+    fontSize: 12,
+    marginTop: 2,
   },
   closeButton: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  closeText: {
     color: '#FFFFFF',
-    fontSize: 32,
-    fontWeight: '300',
+    fontSize: 28,
+    lineHeight: 30,
   },
-  menu: {
-    flex: 1,
-    marginTop: 25,
-  },
-  menuHeading: {
-    color: '#9A8E90',
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 1.5,
-    marginBottom: 15,
+  menu: { flex: 1 },
+  menuContent: {
+    paddingHorizontal: 12,
+    paddingVertical: 16,
+    gap: 2,
   },
   menuItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 15,
-    paddingHorizontal: 13,
-    borderRadius: 12,
-    marginBottom: 7,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+  },
+  menuItemHover: {
+    backgroundColor: 'rgba(255,255,255,0.06)',
+  },
+  menuItemActive: {
+    backgroundColor: Brand.mustard,
   },
   menuIcon: {
-    color: '#701C2C',
-    fontSize: 21,
-    width: 35,
-    fontWeight: 'bold',
+    color: 'rgba(255,255,255,0.7)',
+    fontSize: 17,
+    width: 30,
   },
+  menuIconActive: { color: Brand.maroonDeep },
   menuLabel: {
-    color: '#30262A',
-    fontSize: 14,
-    fontWeight: '600',
     flex: 1,
+    color: 'rgba(255,255,255,0.88)',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  menuLabelActive: {
+    color: Brand.maroonDeep,
+    fontWeight: '800',
+  },
+  soon: {
+    color: 'rgba(255,255,255,0.45)',
+    fontSize: 11,
+    fontWeight: '600',
   },
   bottomSection: {
     borderTopWidth: 1,
-    borderTopColor: '#E9DCD2',
-    paddingTop: 15,
-    paddingBottom: 20,
+    borderTopColor: 'rgba(255,255,255,0.08)',
+    padding: 12,
   },
   logoutButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 12,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    borderRadius: 10,
   },
   logoutIcon: {
-    color: '#B3261E',
-    fontSize: 22,
-    marginRight: 15,
+    color: '#FFB4AB',
+    fontSize: 17,
+    width: 30,
   },
   logoutText: {
-    color: '#B3261E',
-    fontWeight: '800',
-    fontSize: 14,
-  },
-  version: {
-    color: '#9A8E90',
-    fontSize: 10,
-    textAlign: 'center',
-    marginTop: 15,
+    color: '#FFB4AB',
+    fontWeight: '700',
+    fontSize: 15,
   },
 });

@@ -7,9 +7,8 @@ import {
   StatusBar,
   ScrollView,
   ActivityIndicator,
-  RefreshControl,
   Pressable,
-  Alert,
+  Platform,
 } from 'react-native';
 
 import * as SecureStore from '@/lib/secure-storage';
@@ -21,17 +20,13 @@ import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as XLSX from 'xlsx';
 
-import CrewSidebar from '../components/CrewSidebar';
+import CrewShell from '@/components/CrewShell';
+import { Brand, SHIFT_LEGEND, shiftColors } from '@/constants/brand';
+import { useResponsive } from '@/hooks/use-responsive';
+import { confirmAction, showMessage } from '@/lib/dialogs';
 
 const API_URL = API_ENDPOINTS.dashboard;
 
-const MAROON = '#701C2C';
-const DARK_MAROON = '#4D101D';
-const YELLOW = '#F5C542';
-const PALE_YELLOW = '#FFF4C7';
-const BACKGROUND = '#FFF8F0';
-const TEXT = '#30262A';
-const MUTED = '#6D6467';
 
 type CalendarView = 'month' | 'week';
 
@@ -164,27 +159,9 @@ const formatShortDate = (value: string) => {
   });
 };
 
-const getShiftColor = (shift?: string) => {
-  const value = (shift || '').toLowerCase();
+const getShiftColor = (shift?: string) => shiftColors(shift).strong;
 
-  if (value.includes('morning')) return '#2875CE';
-  if (value.includes('mid')) return '#8052C7';
-  if (value.includes('closing')) return '#168B7C';
-  if (value.includes('graveyard')) return '#51418D';
-
-  return MAROON;
-};
-
-const getShiftBackground = (shift?: string) => {
-  const value = (shift || '').toLowerCase();
-
-  if (value.includes('morning')) return '#DCEcff';
-  if (value.includes('mid')) return '#EEE3FF';
-  if (value.includes('closing')) return '#D8F4EF';
-  if (value.includes('graveyard')) return '#E7E0FA';
-
-  return '#F1E5E8';
-};
+const getShiftBackground = (shift?: string) => shiftColors(shift).soft;
 
 /* -------------------------------------------------------
    EXPORT HELPERS
@@ -238,7 +215,10 @@ export default function DashboardScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
 
-  const [sidebarVisible, setSidebarVisible] = useState(false);
+  const { isDesktop, isPhone, width } = useResponsive();
+  // Extra-wide screens have room for shift times in the month grid and a
+  // single summary row.
+  const isWide = width >= 1500;
 
   const [calendarView, setCalendarView] =
     useState<CalendarView>('month');
@@ -304,25 +284,19 @@ export default function DashboardScreen() {
     loadDashboard();
   };
 
-  const handleLogout = () => {
-    Alert.alert(
-      'Logout',
-      'Are you sure you want to log out?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Logout',
-          style: 'destructive',
-          onPress: async () => {
-            await SecureStore.deleteItemAsync('crew_auth_token');
-            await SecureStore.deleteItemAsync('crew_user');
-
-            setSidebarVisible(false);
-            router.replace('/');
-          },
-        },
-      ]
+  const handleLogout = async () => {
+    const confirmed = await confirmAction(
+      'Log out',
+      'Do you want to log out of McSchedulEase?',
+      'Log out'
     );
+
+    if (!confirmed) return;
+
+    await SecureStore.deleteItemAsync('crew_auth_token');
+    await SecureStore.deleteItemAsync('crew_user');
+
+    router.replace('/');
   };
 
   const crew = dashboard?.crew || {};
@@ -404,10 +378,7 @@ export default function DashboardScreen() {
         )}`;
 
   const showComingSoon = (section: string) => {
-    Alert.alert(
-      section,
-      'This mobile section will be connected in the next implementation step.'
-    );
+    showMessage(section, 'This section is not available yet.');
   };
 
   /* -------------------------------------------------------
@@ -639,6 +610,23 @@ export default function DashboardScreen() {
         </html>
       `;
 
+      // WEB: print the schedule from a new tab (the browser's print dialog
+      // also offers "Save as PDF").
+      if (Platform.OS === 'web' && (type === 'Print' || type === 'PDF')) {
+        const printWindow = window.open('', '_blank');
+
+        if (!printWindow) {
+          throw new Error('Allow pop-ups for this site to print your schedule.');
+        }
+
+        printWindow.document.write(html);
+        printWindow.document.close();
+        printWindow.focus();
+        setTimeout(() => printWindow.print(), 300);
+
+        return;
+      }
+
       // PRINT
       if (type === 'Print') {
         await Print.printAsync({
@@ -658,8 +646,8 @@ export default function DashboardScreen() {
         const sharingAvailable = await Sharing.isAvailableAsync();
 
         if (!sharingAvailable) {
-          Alert.alert(
-            'PDF Created',
+          showMessage(
+            'PDF created',
             `Your PDF was created at:\n${pdf.uri}\n\nFile sharing is not available on this device.`
           );
 
@@ -703,6 +691,15 @@ export default function DashboardScreen() {
           type: 'base64',
         });
 
+        if (Platform.OS === 'web') {
+          XLSX.writeFile(
+            workbook,
+            `McSchedulEase_${safeCrewName}_${safePeriod}.xlsx`
+          );
+
+          return;
+        }
+
         if (!FileSystem.cacheDirectory) {
           throw new Error(
             'The device cache directory is unavailable.'
@@ -719,8 +716,8 @@ export default function DashboardScreen() {
         const sharingAvailable = await Sharing.isAvailableAsync();
 
         if (!sharingAvailable) {
-          Alert.alert(
-            'Excel Created',
+          showMessage(
+            'Excel file created',
             `Your Excel file was created at:\n${fileUri}\n\nFile sharing is not available on this device.`
           );
 
@@ -739,8 +736,8 @@ export default function DashboardScreen() {
     } catch (err) {
       console.error('Schedule export error:', err);
 
-      Alert.alert(
-        'Export Failed',
+      showMessage(
+        'Export failed',
         err instanceof Error
           ? err.message
           : `Unable to complete the ${type} export. Please try again.`
@@ -753,9 +750,9 @@ export default function DashboardScreen() {
   if (loading) {
     return (
       <View style={styles.center}>
-        <StatusBar barStyle="light-content" />
-        <ActivityIndicator size="large" color={MAROON} />
-        <Text style={styles.loadingText}>Loading your dashboard...</Text>
+        <StatusBar barStyle="dark-content" />
+        <ActivityIndicator size="large" color={Brand.maroon} />
+        <Text style={styles.loadingText}>Loading your dashboard…</Text>
       </View>
     );
   }
@@ -765,1412 +762,1167 @@ export default function DashboardScreen() {
       <View style={styles.center}>
         <StatusBar barStyle="dark-content" />
 
-        <Text style={styles.errorTitle}>Unable to Load Dashboard</Text>
-        <Text style={styles.errorText}>{error}</Text>
+        <View style={styles.errorCard}>
+          <Text style={styles.errorTitle}>Your dashboard did not load</Text>
+          <Text style={styles.errorText}>{error}</Text>
 
-        <Pressable
-          style={styles.retryButton}
-          onPress={() => {
-            setLoading(true);
-            loadDashboard();
-          }}
-        >
-          <Text style={styles.retryButtonText}>Try Again</Text>
-        </Pressable>
+          <Pressable
+            style={styles.primaryButton}
+            onPress={() => {
+              setLoading(true);
+              loadDashboard();
+            }}
+          >
+            <Text style={styles.primaryButtonText}>Try again</Text>
+          </Pressable>
 
-        <Pressable onPress={handleLogout} style={styles.logoutLink}>
-          <Text style={styles.logoutText}>Log out</Text>
-        </Pressable>
+          <Pressable onPress={handleLogout} style={styles.textButton}>
+            <Text style={styles.textButtonText}>Log out</Text>
+          </Pressable>
+        </View>
       </View>
     );
   }
 
-  return (
-    <View style={styles.container}>
-      <StatusBar barStyle="light-content" />
+  const firstName = crewName.split(' ')[0] || crewName;
+  const nextShift = schedules[0];
+  const todayKey = dateKey(new Date());
+  const columns = isDesktop ? 2 : isPhone ? 1 : 2;
 
-      <CrewSidebar
-        visible={sidebarVisible}
-        onClose={() => setSidebarVisible(false)}
-        onLogout={handleLogout}
-      />
+  const renderShiftChip = (schedule: Schedule, compact: boolean) => {
+    const colors = shiftColors(schedule.shift_type);
 
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={onRefresh}
-            tintColor={MAROON}
-          />
-        }
+    if (compact) {
+      return (
+        <View
+          key={schedule.id}
+          style={[styles.monthShiftBar, { backgroundColor: colors.strong }]}
+        />
+      );
+    }
+
+    return (
+      <View
+        key={schedule.id}
+        style={[
+          styles.monthShift,
+          { backgroundColor: colors.soft, borderLeftColor: colors.strong },
+        ]}
       >
-        {/* HEADER */}
+        <Text numberOfLines={1} style={[styles.monthShiftText, { color: colors.strong }]}>
+          {schedule.shift_type}
+        </Text>
+        {isWide && (
+          <Text numberOfLines={1} style={styles.monthShiftTime}>
+            {formatTime(schedule.start_time)}
+          </Text>
+        )}
+      </View>
+    );
+  };
 
-        <View style={styles.header}>
-          <View style={styles.headerTop}>
-            <Pressable
-              style={styles.menuButton}
-              onPress={() => setSidebarVisible(true)}
-            >
-              <Text style={styles.menuIcon}>☰</Text>
-            </Pressable>
+  const calendarCard = (
+    <View style={[styles.card, styles.calendarCard]}>
+      <View style={styles.calendarToolbar}>
+        <View style={styles.calendarNavigation}>
+          <Pressable
+            style={styles.calendarArrow}
+            onPress={() => navigateCalendar(-1)}
+            accessibilityLabel="Previous"
+          >
+            <Text style={styles.calendarArrowText}>‹</Text>
+          </Pressable>
 
-            <View style={styles.brandContainer}>
-              <Text style={styles.brand}>McSchedulEase</Text>
-              <Text style={styles.brandSubtitle}>CREW PORTAL</Text>
-            </View>
+          <Text style={[styles.calendarTitle, isPhone && styles.calendarTitlePhone]}>
+            {periodTitle}
+          </Text>
 
-            <Pressable
-              style={styles.headerProfile}
-              onPress={() => showComingSoon('Settings')}
-            >
-              <Text style={styles.headerProfileText}>⚙</Text>
-            </Pressable>
-          </View>
-
-          <View style={styles.headerUser}>
-            <View style={styles.headerAvatar}>
-              <Text style={styles.headerAvatarText}>{crewInitial}</Text>
-            </View>
-
-            <View style={styles.headerUserInfo}>
-              <Text style={styles.headerUserName}>{crewName}</Text>
-              <Text style={styles.headerUserRole}>Crew Member</Text>
-            </View>
-          </View>
+          <Pressable
+            style={styles.calendarArrow}
+            onPress={() => navigateCalendar(1)}
+            accessibilityLabel="Next"
+          >
+            <Text style={styles.calendarArrowText}>›</Text>
+          </Pressable>
         </View>
 
-        <View style={styles.content}>
-          {/* PROFILE BANNER */}
-
-          <View style={styles.profileBanner}>
-            <View style={styles.profileIntro}>
-              <View style={styles.profileAvatar}>
-                <Text style={styles.profileAvatarText}>
-                  {crewInitial}
-                </Text>
-              </View>
-
-              <View style={styles.profileIntroText}>
-                <Text style={styles.greeting}>Hi, {crewName}!</Text>
-                <Text style={styles.profilePosition}>
-                  Crew Member · {crew.position || 'Crew Member'}
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.publishedPill}>
-              <Text style={styles.publishedText}>
-                {schedules.length > 0
-                  ? '✓ Schedule Published'
-                  : '● No Upcoming Published Schedule'}
-              </Text>
-            </View>
-          </View>
-
-          {/* WEEKLY STATISTICS */}
-
-          <View style={styles.statsContainer}>
-            <View style={styles.statCard}>
-              <View style={styles.statIconBox}>
-                <Text style={styles.statIcon}>◷</Text>
-              </View>
-
-              <Text style={styles.statNumber}>
-                {weeklyHours.toFixed(1)} hrs
-              </Text>
-
-              <Text style={styles.statLabel}>Scheduled this week</Text>
-            </View>
-
-            <View style={styles.statCard}>
-              <View style={styles.statIconBox}>
-                <Text style={styles.statIcon}>▦</Text>
-              </View>
-
-              <Text style={styles.statNumber}>
-                {weeklyShifts} shifts
-              </Text>
-
-              <Text style={styles.statLabel}>
-                Assigned shifts this week
-              </Text>
-            </View>
-          </View>
-
-          {/* MY SCHEDULE */}
-
-          <View style={styles.card}>
-            <View style={styles.sectionHeading}>
-              <View>
-                <Text style={styles.sectionTitle}>My Schedule</Text>
-                <Text style={styles.sectionSubtitle}>
-                  Your published crew schedule
-                </Text>
-              </View>
-            </View>
-
-            {/* VIEW SWITCH */}
-
-            <View style={styles.viewSwitch}>
+        <View style={styles.viewSwitch}>
+          {(['week', 'month'] as CalendarView[]).map((view) => {
+            const active = calendarView === view;
+            return (
               <Pressable
-                onPress={() => changeView('week')}
-                style={[
-                  styles.viewButton,
-                  calendarView === 'week' && styles.viewButtonActive,
+                key={view}
+                onPress={() => changeView(view)}
+                style={[styles.viewButton, active && styles.viewButtonActive]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+              >
+                <Text style={[styles.viewButtonText, active && styles.viewButtonTextActive]}>
+                  {view === 'week' ? 'Week' : 'Month'}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+
+      {calendarView === 'month' && (
+        <View style={styles.monthGrid}>
+          {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => (
+            <View key={day} style={styles.monthWeekday}>
+              <Text style={styles.monthWeekdayText}>{isPhone ? day.charAt(0) : day}</Text>
+            </View>
+          ))}
+
+          {monthDays.map((date) => {
+            const key = dateKey(date);
+            const daySchedules = scheduleByDate[key] || [];
+            const isCurrentMonth = date.getMonth() === anchorDate.getMonth();
+            const isSelected = key === selectedDate;
+            const isToday = key === todayKey;
+
+            return (
+              <Pressable
+                key={key}
+                style={({ hovered }: any) => [
+                  styles.monthDay,
+                  isPhone && styles.monthDayPhone,
+                  isDesktop && styles.monthDayDesktop,
+                  !isCurrentMonth && styles.monthDayMuted,
+                  hovered && styles.monthDayHover,
+                  isSelected && styles.monthDaySelected,
                 ]}
+                onPress={() => handleSelectDate(date)}
+                accessibilityLabel={`${formatLongDate(key)}, ${daySchedules.length} shift${
+                  daySchedules.length === 1 ? '' : 's'
+                }`}
               >
-                <Text
-                  style={[
-                    styles.viewButtonText,
-                    calendarView === 'week' && styles.viewButtonTextActive,
-                  ]}
-                >
-                  Weekly
-                </Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => changeView('month')}
-                style={[
-                  styles.viewButton,
-                  calendarView === 'month' && styles.viewButtonActive,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.viewButtonText,
-                    calendarView === 'month' && styles.viewButtonTextActive,
-                  ]}
-                >
-                  Monthly
-                </Text>
-              </Pressable>
-            </View>
-
-            {/* CALENDAR NAVIGATION */}
-
-            <View style={styles.calendarNavigation}>
-              <Pressable
-                style={styles.calendarArrow}
-                onPress={() => navigateCalendar(-1)}
-              >
-                <Text style={styles.calendarArrowText}>‹</Text>
-              </Pressable>
-
-              <Text style={styles.calendarTitle}>{periodTitle}</Text>
-
-              <Pressable
-                style={styles.calendarArrow}
-                onPress={() => navigateCalendar(1)}
-              >
-                <Text style={styles.calendarArrowText}>›</Text>
-              </Pressable>
-            </View>
-
-            {/* MONTHLY CALENDAR */}
-
-            {calendarView === 'month' && (
-              <View>
-                <View style={styles.monthGrid}>
-                  {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(
-                    (day) => (
-                      <View key={day} style={styles.monthWeekday}>
-                        <Text style={styles.monthWeekdayText}>{day}</Text>
-                      </View>
-                    )
-                  )}
-
-                  {monthDays.map((date) => {
-                    const key = dateKey(date);
-                    const daySchedules = scheduleByDate[key] || [];
-
-                    const isCurrentMonth =
-                      date.getMonth() === anchorDate.getMonth();
-
-                    const isSelected = key === selectedDate;
-                    const isToday = key === dateKey(new Date());
-
-                    return (
-                      <Pressable
-                        key={key}
-                        style={[
-                          styles.monthDay,
-                          !isCurrentMonth && styles.monthDayMuted,
-                          isToday && styles.monthDayToday,
-                          isSelected && styles.monthDaySelected,
-                        ]}
-                        onPress={() => handleSelectDate(date)}
-                      >
-                        <View
-                          style={[
-                            styles.dayNumberCircle,
-                            isToday && styles.todayCircle,
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.monthDayNumber,
-                              !isCurrentMonth && styles.mutedDayNumber,
-                              isToday && styles.todayNumber,
-                            ]}
-                          >
-                            {date.getDate()}
-                          </Text>
-                        </View>
-
-                        {daySchedules.slice(0, 2).map((schedule) => (
-                          <View
-                            key={schedule.id}
-                            style={[
-                              styles.monthShift,
-                              {
-                                backgroundColor: getShiftBackground(
-                                  schedule.shift_type
-                                ),
-                                borderLeftColor: getShiftColor(
-                                  schedule.shift_type
-                                ),
-                              },
-                            ]}
-                          >
-                            <Text
-                              numberOfLines={1}
-                              style={[
-                                styles.monthShiftText,
-                                {
-                                  color: getShiftColor(schedule.shift_type),
-                                },
-                              ]}
-                            >
-                              {schedule.shift_type}
-                            </Text>
-                          </View>
-                        ))}
-
-                        {daySchedules.length > 2 && (
-                          <Text style={styles.moreShifts}>
-                            +{daySchedules.length - 2} more
-                          </Text>
-                        )}
-
-                        {daySchedules.length > 0 && (
-                          <View style={styles.scheduleDot} />
-                        )}
-                      </Pressable>
-                    );
-                  })}
-                </View>
-              </View>
-            )}
-
-            {/* WEEKLY CALENDAR */}
-
-            {calendarView === 'week' && (
-              <View style={styles.weekList}>
-                {weeklyDays.map((date) => {
-                  const key = dateKey(date);
-                  const daySchedules = scheduleByDate[key] || [];
-                  const isSelected = key === selectedDate;
-                  const isToday = key === dateKey(new Date());
-
-                  return (
-                    <Pressable
-                      key={key}
-                      style={[
-                        styles.weekDayCard,
-                        isSelected && styles.weekDaySelected,
-                      ]}
-                      onPress={() => handleSelectDate(date)}
-                    >
-                      <View style={styles.weekDayHeading}>
-                        <View>
-                          <Text style={styles.weekDayName}>
-                            {date.toLocaleDateString('en-PH', {
-                              weekday: 'long',
-                            })}
-                          </Text>
-                          <Text style={styles.weekDayDate}>
-                            {formatLongDate(key)}
-                          </Text>
-                        </View>
-
-                        {isToday && (
-                          <Text style={styles.todayBadge}>TODAY</Text>
-                        )}
-                      </View>
-
-                      {daySchedules.length === 0 ? (
-                        <Text style={styles.noShiftSmall}>
-                          No published shift
-                        </Text>
-                      ) : (
-                        daySchedules.map((schedule) => (
-                          <View
-                            key={schedule.id}
-                            style={[
-                              styles.weekShift,
-                              {
-                                borderLeftColor: getShiftColor(
-                                  schedule.shift_type
-                                ),
-                                backgroundColor: getShiftBackground(
-                                  schedule.shift_type
-                                ),
-                              },
-                            ]}
-                          >
-                            <Text
-                              style={[
-                                styles.weekShiftName,
-                                { color: getShiftColor(schedule.shift_type) },
-                              ]}
-                            >
-                              {schedule.shift_type}
-                            </Text>
-
-                            <Text style={styles.weekShiftTime}>
-                              {formatTime(schedule.start_time)} –{' '}
-                              {formatTime(schedule.end_time)}
-                            </Text>
-
-                            <Text style={styles.weekShiftStation}>
-                              {schedule.station_name || 'Station not specified'}
-                            </Text>
-                          </View>
-                        ))
-                      )}
-                    </Pressable>
-                  );
-                })}
-              </View>
-            )}
-
-            {/* SELECTED DATE DETAILS */}
-
-            <View style={styles.selectedDayPanel}>
-              <Text style={styles.selectedDayTitle}>
-                Schedule for {formatLongDate(selectedDate)}
-              </Text>
-
-              {selectedSchedules.length === 0 ? (
-                <View style={styles.emptySchedule}>
-                  <Text style={styles.emptyScheduleText}>
-                    No published shift on this date.
-                  </Text>
-
-                  <Text style={styles.emptyScheduleSubtext}>
-                    No assigned shift is shown as a rest / unassigned day.
-                  </Text>
-                </View>
-              ) : (
-                selectedSchedules.map((schedule) => (
-                  <View
-                    key={schedule.id}
+                <View style={[styles.dayNumberCircle, isToday && styles.todayCircle]}>
+                  <Text
                     style={[
-                      styles.selectedShift,
-                      {
-                        borderLeftColor: getShiftColor(schedule.shift_type),
-                      },
+                      styles.monthDayNumber,
+                      !isCurrentMonth && styles.mutedDayNumber,
+                      isToday && styles.todayNumber,
                     ]}
                   >
-                    <Text style={styles.selectedShiftTitle}>
-                      {schedule.shift_type} ·{' '}
-                      {formatTime(schedule.start_time)} –{' '}
-                      {formatTime(schedule.end_time)}
-                    </Text>
-
-                    <Text style={styles.selectedShiftInfo}>
-                      Station: {schedule.station_name || 'Not specified'}
-                    </Text>
-
-                    <Text style={styles.selectedShiftInfo}>
-                      Status: {schedule.status || 'Published'}
-                    </Text>
-                  </View>
-                ))
-              )}
-            </View>
-
-            {/* SHIFT LEGEND */}
-
-            <Text style={styles.legendTitle}>Shift Types</Text>
-
-            <View style={styles.legend}>
-              {[
-                { name: 'Morning', color: '#2875CE' },
-                { name: 'Mid', color: '#8052C7' },
-                { name: 'Closing', color: '#168B7C' },
-                { name: 'Graveyard', color: '#51418D' },
-              ].map((item) => (
-                <View key={item.name} style={styles.legendItem}>
-                  <View
-                    style={[
-                      styles.legendDot,
-                      { backgroundColor: item.color },
-                    ]}
-                  />
-                  <Text style={styles.legendText}>{item.name}</Text>
+                    {date.getDate()}
+                  </Text>
                 </View>
-              ))}
-            </View>
 
-            {/* EXPORT ACTIONS */}
+                <View style={isPhone ? styles.monthBars : styles.monthChips}>
+                  {daySchedules.slice(0, 2).map((schedule) => renderShiftChip(schedule, isPhone))}
+                </View>
 
-            <View style={styles.exportActions}>
-              <Pressable
-                style={[
-                  styles.exportButton,
-                  exporting && styles.exportButtonDisabled,
-                ]}
-                disabled={exporting}
-                onPress={() => handleExport('Print')}
-              >
-                <Text style={styles.exportIcon}>▣</Text>
-                <Text style={styles.exportText}>
-                  {exporting ? 'Please wait' : 'Print'}
-                </Text>
+                {daySchedules.length > 2 && !isPhone && (
+                  <Text style={styles.moreShifts}>+{daySchedules.length - 2} more</Text>
+                )}
               </Pressable>
+            );
+          })}
+        </View>
+      )}
 
+      {calendarView === 'week' && (
+        <View style={[styles.weekList, !isPhone && styles.weekRow]}>
+          {weeklyDays.map((date) => {
+            const key = dateKey(date);
+            const daySchedules = scheduleByDate[key] || [];
+            const isSelected = key === selectedDate;
+            const isToday = key === todayKey;
+
+            return (
               <Pressable
+                key={key}
                 style={[
-                  styles.exportButton,
-                  exporting && styles.exportButtonDisabled,
+                  styles.weekDayCard,
+                  !isPhone && styles.weekDayColumn,
+                  isSelected && styles.weekDaySelected,
                 ]}
-                disabled={exporting}
-                onPress={() => handleExport('PDF')}
+                onPress={() => handleSelectDate(date)}
               >
-                <Text style={styles.exportIcon}>▤</Text>
-                <Text style={styles.exportText}>PDF</Text>
+                <View style={styles.weekDayHeading}>
+                  <Text style={styles.weekDayName}>
+                    {date.toLocaleDateString('en-PH', { weekday: isPhone ? 'long' : 'short' })}
+                  </Text>
+                  <Text style={[styles.weekDayDate, isToday && styles.weekDayDateToday]}>
+                    {isPhone ? formatShortDate(key) : date.getDate()}
+                  </Text>
+                </View>
+
+                {daySchedules.length === 0 ? (
+                  <Text style={styles.noShiftSmall}>Rest day</Text>
+                ) : (
+                  daySchedules.map((schedule) => {
+                    const colors = shiftColors(schedule.shift_type);
+                    return (
+                      <View
+                        key={schedule.id}
+                        style={[
+                          styles.weekShift,
+                          { borderLeftColor: colors.strong, backgroundColor: colors.soft },
+                        ]}
+                      >
+                        <Text style={[styles.weekShiftName, { color: colors.strong }]}>
+                          {schedule.shift_type}
+                        </Text>
+                        <Text style={styles.weekShiftTime}>
+                          {formatTime(schedule.start_time)} – {formatTime(schedule.end_time)}
+                        </Text>
+                        <Text style={styles.weekShiftStation} numberOfLines={2}>
+                          {schedule.station_name || 'Station not set'}
+                        </Text>
+                      </View>
+                    );
+                  })
+                )}
               </Pressable>
+            );
+          })}
+        </View>
+      )}
 
-              <Pressable
-                style={[
-                  styles.exportButton,
-                  exporting && styles.exportButtonDisabled,
-                ]}
-                disabled={exporting}
-                onPress={() => handleExport('Excel')}
-              >
-                <Text style={styles.exportIcon}>▦</Text>
-                <Text style={styles.exportText}>Excel</Text>
-              </Pressable>
-            </View>
+      <View style={styles.legend}>
+        {SHIFT_LEGEND.map((item) => (
+          <View key={item.name} style={styles.legendItem}>
+            <View style={[styles.legendDot, { backgroundColor: item.strong }]} />
+            <Text style={styles.legendText}>{item.name}</Text>
           </View>
+        ))}
+        <View style={styles.legendItem}>
+          <View style={[styles.legendDot, styles.legendToday]} />
+          <Text style={styles.legendText}>Today</Text>
+        </View>
+      </View>
+    </View>
+  );
 
-          {/* AVAILABILITY */}
+  const dayPanel = (
+    <View style={styles.card}>
+      <Text style={styles.cardTitle}>{formatLongDate(selectedDate)}</Text>
+      <Text style={styles.cardSubtitle}>
+        {selectedSchedules.length === 0
+          ? 'No published shift'
+          : `${selectedSchedules.length} published shift${selectedSchedules.length === 1 ? '' : 's'}`}
+      </Text>
 
-          <View style={styles.card}>
-            <View style={styles.quickHeading}>
-              <View style={styles.quickIcon}>
-                <Text style={styles.quickIconText}>◉</Text>
-              </View>
-
-              <Text style={styles.quickTitle}>
-                My Availability & Preferences
-              </Text>
-            </View>
-
-            <Text style={styles.quickDescription}>
-              Manage your availability and preferred shifts.
-            </Text>
-
-            <Pressable
-              style={styles.primaryButton}
-              onPress={() => showComingSoon('My Availability & Preferences')}
+      {selectedSchedules.length === 0 ? (
+        <View style={styles.emptySchedule}>
+          <Text style={styles.emptyScheduleText}>
+            Days without a published shift are rest or unassigned days.
+          </Text>
+        </View>
+      ) : (
+        selectedSchedules.map((schedule) => {
+          const colors = shiftColors(schedule.shift_type);
+          return (
+            <View
+              key={schedule.id}
+              style={[styles.selectedShift, { borderLeftColor: colors.strong }]}
             >
-              <Text style={styles.primaryButtonText}>
-                Manage Preferences
-              </Text>
-            </Pressable>
-
-            <Text style={styles.noteText}>
-              Your preferences guide scheduling but remain subject to
-              staffing needs, skills, and scheduling rules.
-            </Text>
-          </View>
-
-          {/* INQUIRIES */}
-
-          <View style={styles.card}>
-            <View style={styles.quickHeading}>
-              <View style={styles.quickIcon}>
-                <Text style={styles.quickIconText}>✉</Text>
-              </View>
-
-              <Text style={styles.quickTitle}>
-                Schedule Inquiries & Concerns
-              </Text>
-            </View>
-
-            <Text style={styles.quickDescription}>
-              Need help with your schedule? Contact your manager through
-              the inquiry page.
-            </Text>
-
-            <Pressable
-              style={styles.primaryButton}
-              onPress={() => showComingSoon('Schedule Inquiries')}
-            >
-              <Text style={styles.primaryButtonText}>
-                Contact Your Manager
-              </Text>
-            </Pressable>
-          </View>
-
-          {/* NOTIFICATIONS */}
-
-          <View style={styles.card}>
-            <View style={styles.quickHeading}>
-              <View style={styles.quickIcon}>
-                <Text style={styles.quickIconText}>♢</Text>
-              </View>
-
-              <Text style={styles.quickTitle}>
-                Schedule Notifications
-              </Text>
-            </View>
-
-            <Text style={styles.quickDescription}>
-              Review your schedule updates and other notifications.
-            </Text>
-
-            <Pressable
-              style={styles.outlineButton}
-              onPress={() => showComingSoon('Schedule Notifications')}
-            >
-              <Text style={styles.outlineButtonText}>
-                View Notifications
-              </Text>
-            </Pressable>
-          </View>
-
-          {/* PROFILE */}
-
-          <View style={styles.card}>
-            <View style={styles.quickHeading}>
-              <View style={styles.quickIcon}>
-                <Text style={styles.quickIconText}>♙</Text>
-              </View>
-
-              <Text style={styles.quickTitle}>My Profile</Text>
-            </View>
-
-            <View style={styles.profileDetails}>
-              <View style={styles.profileDetail}>
-                <Text style={styles.profileDetailLabel}>Position</Text>
-                <Text style={styles.profileDetailValue}>
-                  {crew.position || 'Crew Member'}
+              <View style={[styles.shiftTag, { backgroundColor: colors.soft }]}>
+                <Text style={[styles.shiftTagText, { color: colors.strong }]}>
+                  {schedule.shift_type}
                 </Text>
               </View>
+              <Text style={styles.selectedShiftTime}>
+                {formatTime(schedule.start_time)} – {formatTime(schedule.end_time)}
+              </Text>
+              <Text style={styles.selectedShiftInfo}>
+                {schedule.station_name || 'Station not set'}
+              </Text>
+            </View>
+          );
+        })
+      )}
+    </View>
+  );
 
-              <View style={styles.profileDetail}>
-                <Text style={styles.profileDetailLabel}>Work Status</Text>
-                <Text style={styles.profileDetailValue}>
-                  {crew.work_status || 'Active'}
+  const exportPanel = (
+    <View style={styles.card}>
+      <Text style={styles.cardTitle}>Save your schedule</Text>
+      <Text style={styles.cardSubtitle}>
+        Exports the {calendarView === 'week' ? 'week' : 'month'} shown in the calendar.
+      </Text>
+
+      <View style={styles.exportActions}>
+        {[
+          { type: 'Print', icon: '⎙' },
+          { type: 'PDF', icon: '▤' },
+          { type: 'Excel', icon: '▦' },
+        ].map((item) => (
+          <Pressable
+            key={item.type}
+            style={({ hovered }: any) => [
+              styles.exportButton,
+              hovered && styles.exportButtonHover,
+              exporting && styles.exportButtonDisabled,
+            ]}
+            disabled={exporting}
+            onPress={() => handleExport(item.type)}
+            accessibilityRole="button"
+          >
+            <Text style={styles.exportIcon}>{item.icon}</Text>
+            <Text style={styles.exportText}>{item.type}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+
+  const quickCards = [
+    {
+      key: 'availability',
+      icon: '◷',
+      title: 'Availability and preferences',
+      description:
+        'Tell your manager when you can work. Preferences guide scheduling but staffing needs come first.',
+      action: 'Update availability',
+      primary: true,
+    },
+    {
+      key: 'inquiries',
+      icon: '?',
+      title: 'Questions about your schedule',
+      description: 'Send your manager a question or concern about a shift.',
+      action: 'Contact your manager',
+      primary: true,
+    },
+    {
+      key: 'notifications',
+      icon: '✉',
+      title: 'Schedule notifications',
+      description: 'See schedule updates and other announcements.',
+      action: 'View notifications',
+      primary: false,
+    },
+  ];
+
+  return (
+    <CrewShell
+      title={`Hi, ${firstName}`}
+      subtitle={new Date().toLocaleDateString('en-PH', {
+        weekday: 'long',
+        month: 'long',
+        day: 'numeric',
+      })}
+      crewName={crewName}
+      crewRole={crew.position || 'Crew member'}
+      onLogout={handleLogout}
+      onComingSoon={showComingSoon}
+      refreshing={refreshing}
+      onRefresh={onRefresh}
+    >
+      {/* SUMMARY */}
+
+      <View style={[styles.summary, isWide && styles.summaryDesktop]}>
+        <View style={[styles.nextShift, isWide && styles.nextShiftDesktop]}>
+          <Text style={styles.nextShiftLabel}>
+            {nextShift ? 'Your next shift' : 'No upcoming shift yet'}
+          </Text>
+
+          {nextShift ? (
+            <>
+              <Text style={[styles.nextShiftDate, isPhone && styles.nextShiftDatePhone]}>
+                {nextShift.shift_date === todayKey
+                  ? 'Today'
+                  : parseDate(nextShift.shift_date).toLocaleDateString('en-PH', {
+                      weekday: 'long',
+                      month: 'short',
+                      day: 'numeric',
+                    })}
+              </Text>
+              <Text style={styles.nextShiftTime}>
+                {formatTime(nextShift.start_time)} – {formatTime(nextShift.end_time)}
+              </Text>
+              <View style={styles.nextShiftMeta}>
+                <View style={styles.nextShiftTag}>
+                  <Text style={styles.nextShiftTagText}>{nextShift.shift_type}</Text>
+                </View>
+                <Text style={styles.nextShiftStation}>
+                  {nextShift.station_name || 'Station not set'}
                 </Text>
               </View>
+            </>
+          ) : (
+            <Text style={styles.nextShiftEmpty}>
+              Your manager has not published your next schedule. Check back later.
+            </Text>
+          )}
+        </View>
 
-              <View style={styles.profileDetail}>
-                <Text style={styles.profileDetailLabel}>Email</Text>
-                <Text style={styles.profileDetailValue}>
-                  {crew.email || 'Not provided'}
-                </Text>
-              </View>
-
-              <View style={styles.profileDetail}>
-                <Text style={styles.profileDetailLabel}>Contact</Text>
-                <Text style={styles.profileDetailValue}>
-                  {crew.contact || 'Not provided'}
-                </Text>
+        <View style={[styles.stats, isWide && styles.statsDesktop]}>
+          {[
+            { icon: '◷', value: weeklyHours.toFixed(1), unit: 'hrs', label: 'Scheduled this week' },
+            { icon: '▦', value: String(weeklyShifts), unit: weeklyShifts === 1 ? 'shift' : 'shifts', label: 'Assigned this week' },
+            {
+              icon: '↗',
+              value: String(statistics.total_upcoming ?? schedules.length),
+              unit: '',
+              label: 'Upcoming shifts',
+            },
+          ].map((stat) => (
+            <View key={stat.label} style={[styles.statCard, isPhone && styles.statCardPhone]}>
+              {isWide && (
+                <View style={styles.statIcon}>
+                  <Text style={styles.statIconText}>{stat.icon}</Text>
+                </View>
+              )}
+              <View style={styles.statBody}>
+              <Text style={[styles.statNumber, isPhone && styles.statNumberPhone]}>
+                {stat.value}
+                {!!stat.unit && <Text style={styles.statUnit}> {stat.unit}</Text>}
+              </Text>
+              <Text style={styles.statLabel}>{stat.label}</Text>
               </View>
             </View>
+          ))}
+        </View>
+      </View>
 
+      {/* SCHEDULE */}
+
+      <View style={styles.sectionHeading}>
+        <Text style={styles.sectionTitle}>My schedule</Text>
+        <Pressable onPress={() => router.push('/schedule')}>
+          <Text style={styles.sectionLink}>Open full schedule</Text>
+        </Pressable>
+      </View>
+
+      <View style={[styles.mainGrid, isDesktop && styles.mainGridDesktop]}>
+        <View style={styles.mainColumn}>{calendarCard}</View>
+        <View style={[styles.sideColumn, isDesktop && styles.sideColumnDesktop]}>
+          {dayPanel}
+          {exportPanel}
+        </View>
+      </View>
+
+      {/* QUICK ACTIONS + PROFILE */}
+
+      <View style={styles.sectionHeading}>
+        <Text style={styles.sectionTitle}>More for you</Text>
+      </View>
+
+      <View style={styles.quickGrid}>
+        {quickCards.map((card) => (
+          <View
+            key={card.key}
+            style={[styles.card, styles.quickCard, columns === 1 && styles.quickCardFull]}
+          >
+            <View style={styles.quickHeading}>
+              <View style={styles.quickIcon}>
+                <Text style={styles.quickIconText}>{card.icon}</Text>
+              </View>
+              <Text style={styles.quickTitle}>{card.title}</Text>
+            </View>
+            <Text style={styles.quickDescription}>{card.description}</Text>
             <Pressable
-              style={styles.outlineButton}
-              onPress={() => showComingSoon('My Profile')}
+              style={card.primary ? styles.primaryButton : styles.outlineButton}
+              onPress={() => showComingSoon(card.title)}
             >
-              <Text style={styles.outlineButtonText}>View My Profile</Text>
+              <Text style={card.primary ? styles.primaryButtonText : styles.outlineButtonText}>
+                {card.action}
+              </Text>
             </Pressable>
           </View>
+        ))}
 
-          {/* FOOTER */}
+        <View style={[styles.card, styles.quickCard, columns === 1 && styles.quickCardFull]}>
+          <View style={styles.quickHeading}>
+            <View style={styles.quickIcon}>
+              <Text style={styles.quickIconText}>☺</Text>
+            </View>
+            <Text style={styles.quickTitle}>My profile</Text>
+          </View>
 
-          <View style={styles.footer}>
-            <Text style={styles.footerBrand}>McSchedulEase</Text>
-            <Text style={styles.footerText}>
-              © 2026 | Crew Scheduling Portal
-            </Text>
+          <View style={styles.profileDetails}>
+            {[
+              ['Position', crew.position || 'Crew member'],
+              ['Work status', crew.work_status || 'Active'],
+              ['Email', crew.email || 'Not provided'],
+              ['Contact', crew.contact || 'Not provided'],
+            ].map(([label, value]) => (
+              <View key={label} style={styles.profileDetail}>
+                <Text style={styles.profileDetailLabel}>{label}</Text>
+                <Text style={styles.profileDetailValue} numberOfLines={1}>
+                  {value}
+                </Text>
+              </View>
+            ))}
           </View>
         </View>
-      </ScrollView>
-    </View>
+      </View>
+    </CrewShell>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: BACKGROUND,
-  },
-
   center: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 25,
-    backgroundColor: BACKGROUND,
+    padding: 24,
+    backgroundColor: Brand.paper,
   },
-
   loadingText: {
-    marginTop: 15,
-    color: MUTED,
+    marginTop: 14,
+    color: Brand.muted,
+    fontSize: 15,
   },
-
+  errorCard: {
+    width: '100%',
+    maxWidth: 420,
+    backgroundColor: Brand.surface,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: Brand.line,
+    padding: 28,
+  },
   errorTitle: {
-    fontSize: 21,
-    fontWeight: '900',
-    color: MAROON,
-    marginBottom: 10,
-  },
-
-  errorText: {
-    color: MUTED,
-    textAlign: 'center',
-    lineHeight: 22,
-    marginBottom: 20,
-  },
-
-  retryButton: {
-    backgroundColor: MAROON,
-    paddingHorizontal: 25,
-    paddingVertical: 13,
-    borderRadius: 10,
-  },
-
-  retryButtonText: {
-    color: '#FFFFFF',
+    fontSize: 22,
     fontWeight: '800',
+    color: Brand.maroon,
+    marginBottom: 8,
   },
-
-  logoutLink: {
-    marginTop: 18,
+  errorText: {
+    color: Brand.muted,
+    fontSize: 15,
+    lineHeight: 22,
+    marginBottom: 22,
+  },
+  textButton: {
+    alignItems: 'center',
+    marginTop: 12,
     padding: 10,
   },
+  textButtonText: {
+    color: Brand.maroon,
+    fontWeight: '700',
+    fontSize: 15,
+  },
 
-  logoutText: {
-    color: MAROON,
+  /* Summary */
+  summary: {
+    gap: 14,
+    marginBottom: 32,
+  },
+  summaryDesktop: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 18,
+  },
+  nextShift: {
+    backgroundColor: Brand.maroon,
+    borderRadius: 20,
+    padding: 24,
+    overflow: 'hidden',
+    borderBottomWidth: 6,
+    borderBottomColor: Brand.mustard,
+  },
+  nextShiftDesktop: {
+    flex: 1.1,
+    padding: 28,
+  },
+  nextShiftLabel: {
+    color: Brand.mustard,
+    fontSize: 14,
     fontWeight: '700',
   },
-
-  header: {
-    backgroundColor: MAROON,
-    paddingTop: 48,
-    paddingHorizontal: 18,
-    paddingBottom: 22,
-  },
-
-  headerTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 24,
-  },
-
-  menuButton: {
-    width: 42,
-    height: 42,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF18',
-    borderRadius: 10,
-  },
-
-  menuIcon: {
+  nextShiftDate: {
     color: '#FFFFFF',
-    fontSize: 23,
-    fontWeight: '800',
+    fontSize: 30,
+    fontWeight: '900',
+    letterSpacing: -0.6,
+    marginTop: 8,
   },
-
-  brandContainer: {
-    flex: 1,
-    marginLeft: 12,
+  nextShiftDatePhone: {
+    fontSize: 25,
   },
-
-  brand: {
-    color: YELLOW,
+  nextShiftTime: {
+    color: Brand.butter,
     fontSize: 20,
-    fontWeight: '900',
+    fontWeight: '700',
+    marginTop: 4,
   },
-
-  brandSubtitle: {
-    color: PALE_YELLOW,
-    fontSize: 9,
-    letterSpacing: 2,
-    marginTop: 3,
-  },
-
-  headerProfile: {
-    width: 42,
-    height: 42,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: '#FFFFFF18',
-    borderRadius: 10,
-  },
-
-  headerProfileText: {
-    color: '#FFFFFF',
-    fontSize: 23,
-  },
-
-  headerUser: {
+  nextShiftMeta: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginTop: 18,
   },
-
-  headerAvatar: {
-    width: 43,
-    height: 43,
-    borderRadius: 22,
-    backgroundColor: YELLOW,
+  nextShiftTag: {
+    backgroundColor: Brand.mustard,
+    borderRadius: 999,
+    paddingVertical: 5,
+    paddingHorizontal: 12,
+  },
+  nextShiftTagText: {
+    color: Brand.maroonDeep,
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  nextShiftStation: {
+    color: 'rgba(255,255,255,0.85)',
+    fontSize: 15,
+  },
+  nextShiftEmpty: {
+    color: 'rgba(255,255,255,0.85)',
+    fontSize: 15,
+    lineHeight: 22,
+    marginTop: 10,
+  },
+  stats: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  statsDesktop: {
+    flex: 1.4,
+    gap: 18,
+  },
+  statCard: {
+    flex: 1,
+    minWidth: 0,
+    backgroundColor: Brand.surface,
+    padding: 20,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: Brand.line,
+    justifyContent: 'space-between',
+  },
+  statBody: {
+    marginTop: 'auto',
+  },
+  statIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    backgroundColor: Brand.butter,
     alignItems: 'center',
     justifyContent: 'center',
   },
-
-  headerAvatarText: {
-    color: MAROON,
-    fontSize: 19,
-    fontWeight: '900',
-  },
-
-  headerUserInfo: {
-    marginLeft: 12,
-  },
-
-  headerUserName: {
-    color: '#FFFFFF',
-    fontSize: 15,
+  statIconText: {
+    color: Brand.maroon,
+    fontSize: 18,
     fontWeight: '800',
   },
-
-  headerUserRole: {
-    color: PALE_YELLOW,
-    fontSize: 12,
+  statCardPhone: {
+    padding: 14,
+    borderRadius: 14,
+  },
+  statNumber: {
+    color: Brand.maroon,
+    fontSize: 34,
+    fontWeight: '900',
+    letterSpacing: -1,
+  },
+  statNumberPhone: {
+    fontSize: 24,
+  },
+  statUnit: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: Brand.maroonSoft,
+    letterSpacing: 0,
+  },
+  statLabel: {
+    color: Brand.muted,
+    fontSize: 13,
     marginTop: 4,
   },
 
-  content: {
-    padding: 16,
-  },
-
-  profileBanner: {
-    backgroundColor: '#F5C542',
-    borderBottomWidth: 4,
-    borderBottomColor: MAROON,
-    borderRadius: 13,
-    padding: 15,
-    marginBottom: 15,
-  },
-
-  profileIntro: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-
-  profileAvatar: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    backgroundColor: MAROON,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  profileAvatarText: {
-    color: YELLOW,
-    fontSize: 19,
-    fontWeight: '900',
-  },
-
-  profileIntroText: {
-    flex: 1,
-    marginLeft: 12,
-  },
-
-  greeting: {
-    color: DARK_MAROON,
-    fontSize: 18,
-    fontWeight: '900',
-  },
-
-  profilePosition: {
-    color: '#57303A',
-    fontSize: 11,
-    marginTop: 5,
-  },
-
-  publishedPill: {
-    alignSelf: 'flex-start',
-    backgroundColor: '#FFFFFFB8',
-    paddingVertical: 8,
-    paddingHorizontal: 11,
-    borderRadius: 20,
-    marginTop: 14,
-  },
-
-  publishedText: {
-    color: DARK_MAROON,
-    fontSize: 10,
-    fontWeight: '800',
-  },
-
-  statsContainer: {
-    flexDirection: 'row',
-    gap: 11,
-    marginBottom: 16,
-  },
-
-  statCard: {
-    flex: 1,
-    backgroundColor: '#FFFFFF',
-    padding: 14,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#F0E5D9',
-    elevation: 2,
-  },
-
-  statIconBox: {
-    width: 35,
-    height: 35,
-    backgroundColor: PALE_YELLOW,
-    borderRadius: 9,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  statIcon: {
-    color: MAROON,
-    fontSize: 21,
-    fontWeight: '800',
-  },
-
-  statNumber: {
-    color: MAROON,
-    fontSize: 19,
-    fontWeight: '900',
-    marginTop: 11,
-  },
-
-  statLabel: {
-    color: MUTED,
-    fontSize: 10,
-    marginTop: 5,
-    lineHeight: 15,
-  },
-
-  card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 13,
-    borderWidth: 1,
-    borderColor: '#F0E5D9',
-    padding: 15,
-    marginBottom: 15,
-    elevation: 2,
-  },
-
+  /* Sections */
   sectionHeading: {
-    marginBottom: 15,
-  },
-
-  sectionTitle: {
-    color: MAROON,
-    fontSize: 18,
-    fontWeight: '900',
-  },
-
-  sectionSubtitle: {
-    color: MUTED,
-    fontSize: 11,
-    marginTop: 5,
-  },
-
-  viewSwitch: {
     flexDirection: 'row',
-    alignSelf: 'flex-start',
-    backgroundColor: '#F5F1ED',
-    padding: 3,
-    borderRadius: 8,
-    marginBottom: 15,
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    marginBottom: 14,
   },
-
-  viewButton: {
-    paddingVertical: 8,
-    paddingHorizontal: 19,
-    borderRadius: 6,
+  sectionTitle: {
+    color: Brand.ink,
+    fontSize: 20,
+    fontWeight: '800',
   },
-
-  viewButtonActive: {
-    backgroundColor: MAROON,
-  },
-
-  viewButtonText: {
-    color: MUTED,
-    fontSize: 11,
+  sectionLink: {
+    color: Brand.maroon,
+    fontSize: 14,
     fontWeight: '700',
   },
-
-  viewButtonTextActive: {
-    color: '#FFFFFF',
+  mainGrid: {
+    gap: 16,
+    marginBottom: 32,
+  },
+  mainGridDesktop: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 20,
+  },
+  mainColumn: {
+    flex: 1,
+    minWidth: 0,
+  },
+  sideColumn: {
+    gap: 16,
+  },
+  sideColumnDesktop: {
+    width: 340,
+  },
+  card: {
+    backgroundColor: Brand.surface,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: Brand.line,
+    padding: 20,
+  },
+  cardTitle: {
+    color: Brand.ink,
+    fontSize: 17,
+    fontWeight: '800',
+  },
+  cardSubtitle: {
+    color: Brand.muted,
+    fontSize: 14,
+    marginTop: 3,
+    marginBottom: 14,
   },
 
+  /* Calendar */
+  calendarCard: {
+    padding: 18,
+  },
+  calendarToolbar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginBottom: 16,
+  },
   calendarNavigation: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 13,
+    gap: 10,
   },
-
   calendarArrow: {
-    width: 34,
-    height: 34,
-    borderRadius: 8,
-    backgroundColor: PALE_YELLOW,
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: Brand.butter,
     justifyContent: 'center',
     alignItems: 'center',
   },
-
   calendarArrowText: {
-    color: MAROON,
-    fontSize: 25,
+    color: Brand.maroon,
+    fontSize: 24,
     fontWeight: '800',
-    lineHeight: 28,
+    lineHeight: 26,
   },
-
   calendarTitle: {
-    color: TEXT,
-    fontSize: 13,
-    fontWeight: '900',
+    color: Brand.ink,
+    fontSize: 18,
+    fontWeight: '800',
+    minWidth: 150,
+    textAlign: 'center',
   },
-
+  calendarTitlePhone: {
+    fontSize: 16,
+    minWidth: 0,
+  },
+  viewSwitch: {
+    flexDirection: 'row',
+    backgroundColor: '#F4ECE4',
+    padding: 3,
+    borderRadius: 10,
+  },
+  viewButton: {
+    paddingVertical: 7,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+  },
+  viewButtonActive: {
+    backgroundColor: Brand.maroon,
+  },
+  viewButtonText: {
+    color: Brand.muted,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  viewButtonTextActive: {
+    color: '#FFFFFF',
+  },
   monthGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     borderTopWidth: 1,
     borderLeftWidth: 1,
-    borderColor: '#EDE3D8',
+    borderColor: Brand.line,
+    borderRadius: 12,
+    overflow: 'hidden',
   },
-
   monthWeekday: {
     width: '14.2857%',
-    minHeight: 34,
-    justifyContent: 'center',
+    paddingVertical: 8,
     alignItems: 'center',
-    backgroundColor: PALE_YELLOW,
+    backgroundColor: '#FBF4EA',
     borderRightWidth: 1,
     borderBottomWidth: 1,
-    borderColor: '#EDE3D8',
+    borderColor: Brand.line,
   },
-
   monthWeekdayText: {
-    color: DARK_MAROON,
-    fontSize: 9,
-    fontWeight: '900',
-  },
-
-  monthDay: {
-    width: '14.2857%',
-    minHeight: 76,
-    padding: 3,
-    backgroundColor: '#FFFFFF',
-    borderRightWidth: 1,
-    borderBottomWidth: 1,
-    borderColor: '#EDE3D8',
-  },
-
-  monthDayMuted: {
-    backgroundColor: '#F7F7F8',
-  },
-
-  monthDayToday: {
-    backgroundColor: '#EFF6FF',
-  },
-
-  monthDaySelected: {
-    borderWidth: 2,
-    borderColor: '#E5AD13',
-  },
-
-  dayNumberCircle: {
-    width: 21,
-    height: 21,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 11,
-    marginBottom: 3,
-  },
-
-  todayCircle: {
-    backgroundColor: '#3B82F6',
-  },
-
-  monthDayNumber: {
-    color: TEXT,
-    fontSize: 10,
+    color: Brand.maroonDeep,
+    fontSize: 12,
     fontWeight: '700',
   },
-
-  mutedDayNumber: {
-    color: '#B5BAC3',
+  monthDay: {
+    width: '14.2857%',
+    minHeight: 84,
+    padding: 5,
+    backgroundColor: Brand.surface,
+    borderRightWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: Brand.line,
   },
-
+  monthDayPhone: {
+    minHeight: 54,
+    alignItems: 'center',
+    padding: 3,
+  },
+  monthDayDesktop: {
+    minHeight: 104,
+    padding: 7,
+  },
+  monthDayMuted: {
+    backgroundColor: '#FAF8F6',
+  },
+  monthDayHover: {
+    backgroundColor: '#FFFBEF',
+  },
+  monthDaySelected: {
+    backgroundColor: '#FFF6D6',
+    boxShadow: `inset 0 0 0 2px ${Brand.mustardDeep}`,
+  },
+  dayNumberCircle: {
+    width: 26,
+    height: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 13,
+    marginBottom: 4,
+  },
+  todayCircle: {
+    backgroundColor: Brand.today,
+  },
+  monthDayNumber: {
+    color: Brand.ink,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  mutedDayNumber: {
+    color: '#BCB2B5',
+  },
   todayNumber: {
     color: '#FFFFFF',
   },
-
-  monthShift: {
-    borderLeftWidth: 2,
-    borderRadius: 3,
-    paddingHorizontal: 2,
-    paddingVertical: 2,
+  monthChips: {
+    gap: 3,
+  },
+  monthBars: {
+    flexDirection: 'row',
+    gap: 3,
     marginTop: 2,
   },
-
+  monthShiftBar: {
+    width: 14,
+    height: 5,
+    borderRadius: 3,
+  },
+  monthShift: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 4,
+    borderLeftWidth: 3,
+    borderRadius: 5,
+    paddingHorizontal: 5,
+    paddingVertical: 3,
+  },
   monthShiftText: {
-    fontSize: 7,
+    flexShrink: 1,
+    fontSize: 11,
     fontWeight: '800',
   },
-
+  monthShiftTime: {
+    color: Brand.muted,
+    fontSize: 10,
+  },
   moreShifts: {
-    color: MAROON,
-    fontSize: 7,
-    fontWeight: '900',
-    marginTop: 2,
+    color: Brand.maroon,
+    fontSize: 11,
+    fontWeight: '700',
+    marginTop: 3,
   },
-
-  scheduleDot: {
-    width: 4,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: MAROON,
-    position: 'absolute',
-    top: 5,
-    right: 4,
-  },
-
   weekList: {
-    gap: 9,
+    gap: 10,
   },
-
+  weekRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
   weekDayCard: {
-    padding: 11,
+    padding: 12,
     borderWidth: 1,
-    borderColor: '#EEE3D8',
-    borderRadius: 9,
-    backgroundColor: '#FFFFFF',
+    borderColor: Brand.line,
+    borderRadius: 12,
+    backgroundColor: Brand.surface,
   },
-
+  weekDayColumn: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 200,
+    padding: 8,
+  },
   weekDaySelected: {
-    borderColor: YELLOW,
+    borderColor: Brand.mustardDeep,
+    backgroundColor: '#FFFBEF',
     borderWidth: 2,
   },
-
   weekDayHeading: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 8,
   },
-
   weekDayName: {
-    color: MAROON,
-    fontSize: 12,
-    fontWeight: '900',
+    color: Brand.maroon,
+    fontSize: 13,
+    fontWeight: '800',
   },
-
   weekDayDate: {
-    color: MUTED,
-    fontSize: 10,
-    marginTop: 3,
-  },
-
-  todayBadge: {
-    color: '#FFFFFF',
-    backgroundColor: '#3B82F6',
+    color: Brand.muted,
+    fontSize: 13,
+    fontWeight: '700',
     overflow: 'hidden',
+  },
+  weekDayDateToday: {
+    color: '#FFFFFF',
+    backgroundColor: Brand.today,
+    borderRadius: 10,
     paddingHorizontal: 7,
-    paddingVertical: 4,
-    borderRadius: 5,
-    fontSize: 8,
-    fontWeight: '900',
+    paddingVertical: 2,
   },
-
   noShiftSmall: {
-    color: MUTED,
-    fontSize: 10,
-    fontStyle: 'italic',
+    color: Brand.faint,
+    fontSize: 13,
   },
-
   weekShift: {
     borderLeftWidth: 4,
-    padding: 9,
-    borderRadius: 6,
-    marginTop: 5,
-  },
-
-  weekShiftName: {
-    fontSize: 12,
-    fontWeight: '900',
-  },
-
-  weekShiftTime: {
-    color: TEXT,
-    fontSize: 10,
+    padding: 8,
+    borderRadius: 8,
     marginTop: 4,
   },
-
-  weekShiftStation: {
-    color: MUTED,
-    fontSize: 9,
+  weekShiftName: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  weekShiftTime: {
+    color: Brand.ink,
+    fontSize: 12,
     marginTop: 3,
   },
-
-  selectedDayPanel: {
-    backgroundColor: '#FFFDF8',
-    borderWidth: 1,
-    borderColor: '#F0E5D9',
-    borderRadius: 9,
-    padding: 12,
-    marginTop: 15,
-  },
-
-  selectedDayTitle: {
-    color: MAROON,
+  weekShiftStation: {
+    color: Brand.muted,
     fontSize: 12,
-    fontWeight: '900',
-    marginBottom: 10,
+    marginTop: 2,
   },
-
-  emptySchedule: {
-    backgroundColor: '#F8F8F8',
-    borderRadius: 7,
-    padding: 12,
-  },
-
-  emptyScheduleText: {
-    color: MUTED,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-
-  emptyScheduleSubtext: {
-    color: MUTED,
-    fontSize: 10,
-    lineHeight: 16,
-    marginTop: 5,
-  },
-
-  selectedShift: {
-    backgroundColor: '#FFFFFF',
-    borderLeftWidth: 4,
-    borderRadius: 7,
-    padding: 10,
-    marginTop: 6,
-  },
-
-  selectedShiftTitle: {
-    color: TEXT,
-    fontSize: 11,
-    fontWeight: '900',
-  },
-
-  selectedShiftInfo: {
-    color: MUTED,
-    fontSize: 10,
-    marginTop: 5,
-  },
-
-  legendTitle: {
-    color: MAROON,
-    fontSize: 11,
-    fontWeight: '900',
-    marginTop: 15,
-    marginBottom: 8,
-  },
-
   legend: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 12,
+    gap: 16,
+    marginTop: 16,
   },
-
   legendItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 6,
   },
-
   legendDot: {
-    width: 9,
-    height: 9,
+    width: 10,
+    height: 10,
     borderRadius: 3,
   },
-
+  legendToday: {
+    backgroundColor: Brand.today,
+    borderRadius: 5,
+  },
   legendText: {
-    color: MUTED,
-    fontSize: 9,
+    color: Brand.muted,
+    fontSize: 13,
   },
 
-  exportActions: {
-    flexDirection: 'row',
-    gap: 7,
-    marginTop: 17,
+  /* Day panel */
+  emptySchedule: {
+    backgroundColor: '#FAF6F1',
+    borderRadius: 10,
+    padding: 14,
   },
-
-  exportButton: {
-    flex: 1,
-    minHeight: 55,
-    borderWidth: 1,
-    borderColor: '#E4B938',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
+  emptyScheduleText: {
+    color: Brand.muted,
+    fontSize: 14,
+    lineHeight: 20,
   },
-
-  exportButtonDisabled: {
-    opacity: 0.5,
+  selectedShift: {
+    borderLeftWidth: 4,
+    borderRadius: 10,
+    backgroundColor: '#FCFAF7',
+    padding: 14,
+    marginTop: 8,
   },
-
-  exportIcon: {
-    color: MAROON,
-    fontSize: 17,
+  shiftTag: {
+    alignSelf: 'flex-start',
+    borderRadius: 999,
+    paddingVertical: 3,
+    paddingHorizontal: 10,
+  },
+  shiftTagText: {
+    fontSize: 12,
     fontWeight: '800',
   },
-
-  exportText: {
-    color: DARK_MAROON,
-    fontSize: 9,
+  selectedShiftTime: {
+    color: Brand.ink,
+    fontSize: 18,
     fontWeight: '800',
+    marginTop: 8,
+  },
+  selectedShiftInfo: {
+    color: Brand.muted,
+    fontSize: 14,
     marginTop: 3,
   },
 
-  quickHeading: {
+  /* Export */
+  exportActions: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginBottom: 10,
+    gap: 8,
   },
-
-  quickIcon: {
-    width: 34,
-    height: 34,
-    backgroundColor: MAROON,
-    borderRadius: 8,
+  exportButton: {
+    flex: 1,
+    minHeight: 64,
+    borderWidth: 1.5,
+    borderColor: Brand.line,
+    backgroundColor: Brand.surface,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  exportButtonHover: {
+    borderColor: Brand.mustardDeep,
+    backgroundColor: '#FFFBEF',
+  },
+  exportButtonDisabled: {
+    opacity: 0.5,
+  },
+  exportIcon: {
+    color: Brand.maroon,
+    fontSize: 20,
+  },
+  exportText: {
+    color: Brand.maroonDeep,
+    fontSize: 13,
+    fontWeight: '700',
+    marginTop: 3,
+  },
 
+  /* Quick cards */
+  quickGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 16,
+  },
+  quickCard: {
+    flexBasis: 320,
+    flexGrow: 1,
+    minWidth: 0,
+  },
+  quickCardFull: {
+    flexBasis: '100%',
+  },
+  quickHeading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 10,
+  },
+  quickIcon: {
+    width: 38,
+    height: 38,
+    backgroundColor: Brand.butter,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   quickIconText: {
-    color: YELLOW,
+    color: Brand.maroon,
     fontSize: 18,
     fontWeight: '900',
   },
-
   quickTitle: {
     flex: 1,
-    color: MAROON,
-    fontSize: 13,
-    fontWeight: '900',
+    color: Brand.ink,
+    fontSize: 16,
+    fontWeight: '800',
   },
-
   quickDescription: {
-    color: MUTED,
-    fontSize: 11,
-    lineHeight: 18,
-    marginBottom: 13,
+    color: Brand.muted,
+    fontSize: 14,
+    lineHeight: 21,
+    marginBottom: 16,
+    flexGrow: 1,
   },
-
   primaryButton: {
-    backgroundColor: MAROON,
-    borderRadius: 8,
-    padding: 12,
+    backgroundColor: Brand.maroon,
+    borderRadius: 10,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
     alignItems: 'center',
   },
-
   primaryButtonText: {
     color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '900',
+    fontSize: 14,
+    fontWeight: '800',
   },
-
   outlineButton: {
-    borderWidth: 1,
-    borderColor: '#E4B938',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 8,
-    padding: 12,
+    borderWidth: 1.5,
+    borderColor: Brand.maroon,
+    borderRadius: 10,
+    paddingVertical: 11,
+    paddingHorizontal: 16,
     alignItems: 'center',
-    marginTop: 5,
   },
-
   outlineButtonText: {
-    color: MAROON,
-    fontSize: 11,
-    fontWeight: '900',
+    color: Brand.maroon,
+    fontSize: 14,
+    fontWeight: '800',
   },
-
-  noteText: {
-    color: MUTED,
-    fontSize: 9,
-    lineHeight: 15,
-    marginTop: 10,
-  },
-
   profileDetails: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
-    marginBottom: 12,
   },
-
   profileDetail: {
-    width: '48%',
+    flexBasis: '45%',
     flexGrow: 1,
-    backgroundColor: '#FAFAFA',
-    borderWidth: 1,
-    borderColor: '#EEE3D8',
-    borderRadius: 7,
-    padding: 10,
+    minWidth: 0,
+    backgroundColor: '#FAF6F1',
+    borderRadius: 10,
+    padding: 12,
   },
-
   profileDetailLabel: {
-    color: MUTED,
-    fontSize: 9,
-    marginBottom: 5,
+    color: Brand.muted,
+    fontSize: 12,
+    marginBottom: 3,
   },
-
   profileDetailValue: {
-    color: TEXT,
-    fontSize: 10,
-    fontWeight: '800',
-  },
-
-  footer: {
-    alignItems: 'center',
-    paddingVertical: 20,
-  },
-
-  footerBrand: {
-    color: MAROON,
-    fontSize: 13,
-    fontWeight: '900',
-  },
-
-  footerText: {
-    color: '#9A8E90',
-    fontSize: 10,
-    marginTop: 5,
+    color: Brand.ink,
+    fontSize: 14,
+    fontWeight: '700',
   },
 });
