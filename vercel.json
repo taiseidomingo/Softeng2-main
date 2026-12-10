@@ -1,0 +1,42 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "cd McSchedulEaseCrew && npm ci",
+  "buildCommand": "bash scripts/vercel-build.sh",
+  "outputDirectory": "public",
+  "functions": {
+    "api/index.php": {
+      "runtime": "vercel-php@0.9.0",
+      "maxDuration": 30,
+      "excludeFiles": "{McSchedulEaseCrew/**,public/**,PHPMailer-master/**,scripts/**,Softeng2-main/src/assets/**,Softeng2-main/src/database/**}"
+    }
+  },
+  "routes": [
+    {
+      "src": "^/(admin|manager)/?$",
+      "status": 307,
+      "headers": { "Location": "/Softeng2-main/Softeng2-main/src/portals/admin/login.php" }
+    },
+    {
+      "src": "^/crew-portal/?$",
+      "status": 307,
+      "headers": { "Location": "/Softeng2-main/Softeng2-main/src/portals/crew/crew_login.php" }
+    },
+    {
+      "src": "^/Softeng2-main/Softeng2-main/?$",
+      "dest": "/api/index.php?__mcse_route=/Softeng2-main/Softeng2-main/"
+    },
+    {
+      "src": "^(/Softeng2-main/Softeng2-main/.+\\.php)$",
+      "dest": "/api/index.php?__mcse_route=$1"
+    },
+    { "handle": "filesystem" },
+    {
+      "src": "^/Softeng2-main/.*$",
+      "status": 404,
+      "dest": "/api/index.php?__mcse_route=/404"
+    },
+    { "src": "^/api/.*$", "status": 404, "dest": "/index.html" },
+    { "src": "^/.*$", "dest": "/index.html" }
+  ]
+}

@@ -11,11 +11,11 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import * as SecureStore from 'expo-secure-store';
+import * as SecureStore from '@/lib/secure-storage';
+import { API_ENDPOINTS } from '@/constants/api';
 import { router } from 'expo-router';
 
-const API_URL =
-  'http://192.168.39.254/Softeng2-main/Softeng2-main/src/api/crew_schedule.php';
+const API_URL = API_ENDPOINTS.schedule;
 
 type CalendarView = 'month' | 'week';
 

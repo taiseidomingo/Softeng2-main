@@ -12,7 +12,8 @@ import {
   Alert,
 } from 'react-native';
 
-import * as SecureStore from 'expo-secure-store';
+import * as SecureStore from '@/lib/secure-storage';
+import { API_ENDPOINTS } from '@/constants/api';
 import { router } from 'expo-router';
 
 import * as Print from 'expo-print';
@@ -22,8 +23,7 @@ import * as XLSX from 'xlsx';
 
 import CrewSidebar from '../components/CrewSidebar';
 
-const API_URL =
-  'http://192.168.53.137/Softeng2-main/Softeng2-main/src/api/crew_dashboard.php';
+const API_URL = API_ENDPOINTS.dashboard;
 
 const MAROON = '#701C2C';
 const DARK_MAROON = '#4D101D';
