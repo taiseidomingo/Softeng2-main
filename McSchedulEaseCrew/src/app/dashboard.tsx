@@ -1152,20 +1152,28 @@ export default function DashboardScreen() {
 
         <View style={[styles.stats, isWide && styles.statsDesktop]}>
           {[
-            { value: weeklyHours.toFixed(1), unit: 'hrs', label: 'Scheduled this week' },
-            { value: String(weeklyShifts), unit: weeklyShifts === 1 ? 'shift' : 'shifts', label: 'Assigned this week' },
+            { icon: '◷', value: weeklyHours.toFixed(1), unit: 'hrs', label: 'Scheduled this week' },
+            { icon: '▦', value: String(weeklyShifts), unit: weeklyShifts === 1 ? 'shift' : 'shifts', label: 'Assigned this week' },
             {
+              icon: '↗',
               value: String(statistics.total_upcoming ?? schedules.length),
               unit: '',
               label: 'Upcoming shifts',
             },
           ].map((stat) => (
             <View key={stat.label} style={[styles.statCard, isPhone && styles.statCardPhone]}>
+              {isWide && (
+                <View style={styles.statIcon}>
+                  <Text style={styles.statIconText}>{stat.icon}</Text>
+                </View>
+              )}
+              <View style={styles.statBody}>
               <Text style={[styles.statNumber, isPhone && styles.statNumberPhone]}>
                 {stat.value}
                 {!!stat.unit && <Text style={styles.statUnit}> {stat.unit}</Text>}
               </Text>
               <Text style={styles.statLabel}>{stat.label}</Text>
+              </View>
             </View>
           ))}
         </View>
@@ -1379,7 +1387,23 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     borderWidth: 1,
     borderColor: Brand.line,
-    justifyContent: 'flex-end',
+    justifyContent: 'space-between',
+  },
+  statBody: {
+    marginTop: 'auto',
+  },
+  statIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 10,
+    backgroundColor: Brand.butter,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  statIconText: {
+    color: Brand.maroon,
+    fontSize: 18,
+    fontWeight: '800',
   },
   statCardPhone: {
     padding: 14,
