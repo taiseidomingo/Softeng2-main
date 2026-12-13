@@ -154,42 +154,55 @@ if (!function_exists('mcse_db_auto_install')) {
         }
 
         $exists = $conn->query("SHOW TABLES LIKE 'crew_members'");
-        if ($exists && $exists->num_rows > 0) {
-            return;
+        if (!$exists || $exists->num_rows === 0) {
+            $schemaFile = __DIR__ . '/../../database/mcschedulease_full_schema.sql';
+            $sql = is_readable($schemaFile) ? file_get_contents($schemaFile) : false;
+            if ($sql === false) {
+                error_log('McSchedulEase auto-install: schema file not found.');
+                return;
+            }
+
+            if ($conn->multi_query($sql)) {
+                do {
+                    if ($result = $conn->store_result()) {
+                        $result->free();
+                    }
+                } while ($conn->more_results() && $conn->next_result());
+            }
+            if ($conn->errno) {
+                error_log('McSchedulEase auto-install failed: ' . $conn->error);
+                return;
+            }
+            error_log('McSchedulEase auto-install: database tables created.');
         }
 
-        $schemaFile = __DIR__ . '/../../database/mcschedulease_full_schema.sql';
-        $sql = is_readable($schemaFile) ? file_get_contents($schemaFile) : false;
-        if ($sql === false) {
-            error_log('McSchedulEase auto-install: schema file not found.');
-            return;
-        }
-
-        if ($conn->multi_query($sql)) {
-            do {
-                if ($result = $conn->store_result()) {
-                    $result->free();
-                }
-            } while ($conn->more_results() && $conn->next_result());
-        }
-        if ($conn->errno) {
-            error_log('McSchedulEase auto-install failed: ' . $conn->error);
-            return;
-        }
-
+        // Make sure the configured manager account exists (added once,
+        // never overwritten, so a changed password is kept).
         $adminEmail = mcse_env('MCSE_ADMIN_EMAIL');
         $adminPassword = mcse_env('MCSE_ADMIN_PASSWORD');
         if ($adminEmail !== null && $adminPassword !== null) {
-            $hash = password_hash($adminPassword, PASSWORD_DEFAULT);
-            $name = 'Store Manager';
-            $stmt = $conn->prepare(
-                'INSERT IGNORE INTO `admin` (`Name`, `email`, `Contact`, `Password`) VALUES (?, ?, \'\', ?)'
-            );
-            $stmt->bind_param('sss', $name, $adminEmail, $hash);
-            $stmt->execute();
-            $stmt->close();
-        }
+            $check = $conn->prepare('SELECT 1 FROM `admin` WHERE `email` = ? LIMIT 1');
+            if ($check) {
+                $check->bind_param('s', $adminEmail);
+                $check->execute();
+                $found = $check->get_result()->num_rows > 0;
+                $check->close();
 
-        error_log('McSchedulEase auto-install: database tables created.');
+                if (!$found) {
+                    $hash = password_hash($adminPassword, PASSWORD_DEFAULT);
+                    $name = 'Administrator';
+                    $stmt = $conn->prepare(
+                        'INSERT INTO `admin` (`Name`, `email`, `Contact`, `Password`) VALUES (?, ?, \'\', ?)'
+                    );
+                    if ($stmt) {
+                        $stmt->bind_param('sss', $name, $adminEmail, $hash);
+                        if (!$stmt->execute()) {
+                            error_log('McSchedulEase: could not add manager account: ' . $stmt->error);
+                        }
+                        $stmt->close();
+                    }
+                }
+            }
+        }
     }
 }
