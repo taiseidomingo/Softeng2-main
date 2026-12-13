@@ -1,5 +1,6 @@
 <?php
 require_once '../../../shared/config/session.php';
+mcse_require_admin();
 require_once '../../../shared/config/connect.php';
 
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
@@ -20,7 +21,7 @@ $errorMessage = '';
 
 try {
     $result = $conn->query(
-        "SELECT id, Name, email, Contact
+        "SELECT *
          FROM admin
          ORDER BY id DESC"
     );
@@ -730,6 +731,7 @@ footer {
                             <th>Admin</th>
                             <th>Email Address</th>
                             <th>Contact Number</th>
+                            <th>Role</th>
                             <th>Actions</th>
                         </tr>
                     </thead>
@@ -762,6 +764,7 @@ footer {
 
                                 <td><?= h($admin['email'] ?? '') ?></td>
                                 <td><?= h($admin['Contact'] ?? '') ?></td>
+                                <td><?= h(ucfirst((string)($admin['role'] ?? 'admin'))) ?></td>
 
                                 <td>
                                     <div class="actions">
@@ -786,7 +789,7 @@ footer {
                         <?php endforeach; ?>
                     <?php else: ?>
                         <tr>
-                            <td colspan="4" class="empty">
+                            <td colspan="5" class="empty">
                                 No administrator accounts were found.
                             </td>
                         </tr>

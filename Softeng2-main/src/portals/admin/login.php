@@ -15,7 +15,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['log'])) {
         $error = 'Please enter your email and password.';
     } else {
         $stmt = $conn->prepare(
-            'SELECT id, Name, email, Password
+            'SELECT *
              FROM admin
              WHERE email = ?
              LIMIT 1'
@@ -76,6 +76,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['log'])) {
                     $_SESSION['email'] = $row['email'];
                     $_SESSION['name'] = $row['Name'];
                     $_SESSION['role'] = 'manager';
+                    $_SESSION['admin_role'] = (($row['role'] ?? 'admin') === 'manager')
+                        ? 'manager'
+                        : 'admin';
 
                     header('Location: Dashboard.php');
                     exit();

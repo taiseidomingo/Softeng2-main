@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS `admin` (
   `email` varchar(255) NOT NULL,
   `Contact` varchar(13) NOT NULL DEFAULT '',
   `Password` varchar(255) NOT NULL,
+  `role` varchar(20) NOT NULL DEFAULT 'admin',
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_admin_email` (`email`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
@@ -43,7 +44,8 @@ CREATE TABLE IF NOT EXISTS `crew_members` (
   `work_status` varchar(30) NOT NULL DEFAULT 'Active',
   `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uq_crew_members_email` (`email`)
+  UNIQUE KEY `uq_crew_members_email` (`email`),
+  KEY `idx_crew_members_status` (`is_active`, `work_status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 CREATE TABLE IF NOT EXISTS `crew_api_tokens` (
@@ -133,6 +135,7 @@ CREATE TABLE IF NOT EXISTS `schedules` (
   PRIMARY KEY (`id`),
   KEY `idx_schedules_crew_date` (`crew_id`, `shift_date`),
   KEY `idx_schedules_station_date` (`station_id`, `shift_date`),
+  KEY `idx_schedules_status_date` (`status`, `shift_date`),
   CONSTRAINT `fk_schedules_crew`
     FOREIGN KEY (`crew_id`) REFERENCES `crew_members` (`id`)
     ON UPDATE CASCADE ON DELETE CASCADE,

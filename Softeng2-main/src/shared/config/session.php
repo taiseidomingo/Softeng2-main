@@ -33,4 +33,18 @@ if ($role !== 'manager') {
 
 $session_id = $_SESSION['id'];
 $session_email = $_SESSION['email'] ?? '';
+
+// 'admin' can manage manager/admin accounts; 'manager' runs the store.
+$session_admin_role = $_SESSION['admin_role'] ?? 'admin';
+
+if (!function_exists('mcse_require_admin')) {
+    function mcse_require_admin(): void
+    {
+        global $adminPortal;
+        if (($_SESSION['admin_role'] ?? 'admin') !== 'admin') {
+            header('Location: ' . $adminPortal . '/Dashboard.php?notice=admin_only');
+            exit();
+        }
+    }
+}
 ?>
