@@ -1964,9 +1964,10 @@ footer {
 
 </style>
 
+    <link rel="stylesheet" href="../../assets/css/mcs-theme.css">
 </head>
 
-<body>
+<body class="mcs-app">
 
 <div class="app">
 
@@ -1987,7 +1988,7 @@ footer {
 
         <div class="brand-text">
             <strong>McSchedulEase</strong>
-            <small>CREW PORTAL</small>
+            <small>Crew portal</small>
         </div>
 
     </div>
@@ -2848,5 +2849,6 @@ footer {
 
 </div>
 
+<script src="../../assets/script/mcs-theme.js"></script>
 </body>
 </html>

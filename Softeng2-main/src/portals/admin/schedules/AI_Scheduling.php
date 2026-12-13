@@ -2262,9 +2262,10 @@ tbody tr:hover{background:#f5c54222}
     .toolbar .field{min-width:100%;width:100%}
 }
 </style>
+    <link rel="stylesheet" href="../../../assets/css/mcs-theme.css">
 </head>
 
-<body>
+<body class="mcs-app">
 
 
 <aside class="sidebar">
@@ -2934,5 +2935,6 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 </script>
 
+<script src="../../../assets/script/mcs-theme.js"></script>
 </body>
 </html>

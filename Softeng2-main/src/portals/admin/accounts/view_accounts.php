@@ -615,9 +615,10 @@ footer {
 
 </style>
 
+    <link rel="stylesheet" href="../../../assets/css/mcs-theme.css">
 </head>
 
-<body>
+<body class="mcs-app">
 
 <!-- SIDEBAR -->
 
@@ -634,7 +635,7 @@ footer {
 
         <div class="brand-text">
             <strong>McSchedulEase</strong>
-            <small>ADMIN PORTAL</small>
+            <small>Admin portal</small>
         </div>
 
     </div>
@@ -706,7 +707,7 @@ footer {
 
         <section class="overview">
 
-            <small>MANAGER PORTAL</small>
+            <small>Manager portal</small>
 
             <h2>Admin Account Details</h2>
 
@@ -811,5 +812,6 @@ footer {
 
 </main>
 
+<script src="../../../assets/script/mcs-theme.js"></script>
 </body>
 </html>

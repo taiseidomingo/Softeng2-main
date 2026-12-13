@@ -752,9 +752,10 @@ footer {
 
 </style>
 
+    <link rel="stylesheet" href="../../../assets/css/mcs-theme.css">
 </head>
 
-<body>
+<body class="mcs-app">
 
 <!-- ==========================================
      SIDEBAR
@@ -770,7 +771,7 @@ footer {
 
             <strong>McSchedulEase</strong>
 
-            <small>MANAGER PORTAL</small>
+            <small>Manager portal</small>
 
         </div>
 
@@ -1116,5 +1117,6 @@ footer {
 
 </main>
 
+<script src="../../../assets/script/mcs-theme.js"></script>
 </body>
 </html>
