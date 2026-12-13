@@ -1,0 +1,67 @@
+name: Build Android APK
+
+on:
+  push:
+    paths:
+      - 'McSchedulEaseCrew/**'
+      - '.github/workflows/android-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: McSchedulEaseCrew
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: McSchedulEaseCrew/package-lock.json
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate the Android project
+        run: npx expo prebuild -p android --no-install
+
+      - name: Build release APK
+        working-directory: McSchedulEaseCrew/android
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
+
+      - name: Rename APK
+        run: cp android/app/build/outputs/apk/release/app-release.apk McSchedulEaseCrew.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: McSchedulEaseCrew-apk
+          path: McSchedulEaseCrew/McSchedulEaseCrew.apk
+
+      - name: Publish to the apk-release release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-release
+          name: apk-release
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          files: McSchedulEaseCrew/McSchedulEaseCrew.apk
+          body: |
+            McSchedulEaseCrew Android APK, built from ${{ github.ref_name }} @ ${{ github.sha }}.
+            Download McSchedulEaseCrew.apk below and open it on your phone to install.
