@@ -1,0 +1,5 @@
+# Not needed on Vercel
+**/*.backup*
+**/node_modules
+McSchedulEaseCrew/dist
+McSchedulEaseCrew/.expo

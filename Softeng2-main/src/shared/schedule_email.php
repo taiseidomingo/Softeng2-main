@@ -17,10 +17,17 @@ function sendScheduleEmail(
     string $stationName = 'Not specified'
 ): bool {
 
-   $mailConfig = require 'C:/xampp/private/mcschedulEase_mail_config.php';
+    // On Vercel the Gmail login comes from the SMTP_USERNAME / SMTP_PASSWORD
+    // environment variables. Locally (XAMPP) the private config file is used.
+    $smtpUsername = getenv('SMTP_USERNAME') ?: '';
+    $smtpPassword = getenv('SMTP_PASSWORD') ?: '';
 
-   $smtpUsername = $mailConfig['username'] ?? '';
-   $smtpPassword = $mailConfig['password'] ?? '';
+    $localMailConfig = 'C:/xampp/private/mcschedulEase_mail_config.php';
+    if (($smtpUsername === '' || $smtpPassword === '') && is_file($localMailConfig)) {
+        $mailConfig = require $localMailConfig;
+        $smtpUsername = $mailConfig['username'] ?? '';
+        $smtpPassword = $mailConfig['password'] ?? '';
+    }
 
     if (
         $smtpUsername === false || trim($smtpUsername) === '' ||

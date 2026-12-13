@@ -1,9 +1,6 @@
 <?php
-$conn = new mysqli("localhost","root","","crud");
-if($conn->connect_error){
-    die("connection failed".$conn->connect_error);
-}
-$t_id = $_POST['iid'];
+require_once __DIR__ . '/../../shared/config/connect.php';
+$t_id = (int) ($_POST['iid'] ?? 0);
 $sql = "update paystat set pay_stat ='paid' where t_id=$t_id";
 $res = mysqli_query($conn,$sql);
 $conn->close();

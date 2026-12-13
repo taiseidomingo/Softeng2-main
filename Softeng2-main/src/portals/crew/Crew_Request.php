@@ -1,5 +1,4 @@
 <?php
-require_once '../../shared/config/session.php';
 require_once '../../shared/config/connect.php';
 
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
