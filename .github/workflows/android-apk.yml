@@ -47,12 +47,15 @@ jobs:
         run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
 
       - name: Rename APK
-        run: cp android/app/build/outputs/apk/release/app-release.apk McSchedulEaseCrew.apk
+        run: |
+          VERSION=$(node -p "require('./app.json').expo.version")
+          echo "APP_VERSION=$VERSION" >> "$GITHUB_ENV"
+          cp android/app/build/outputs/apk/release/app-release.apk "McSchedulEaseCrew-v$VERSION.apk"
 
       - uses: actions/upload-artifact@v4
         with:
           name: McSchedulEaseCrew-apk
-          path: McSchedulEaseCrew/McSchedulEaseCrew.apk
+          path: McSchedulEaseCrew/McSchedulEaseCrew-v*.apk
 
       - name: Publish to the apk-release release
         uses: softprops/action-gh-release@v2
@@ -61,7 +64,7 @@ jobs:
           name: apk-release
           target_commitish: ${{ github.sha }}
           prerelease: true
-          files: McSchedulEaseCrew/McSchedulEaseCrew.apk
+          files: McSchedulEaseCrew/McSchedulEaseCrew-v${{ env.APP_VERSION }}.apk
           body: |
-            McSchedulEaseCrew Android APK, built from ${{ github.ref_name }} @ ${{ github.sha }}.
-            Download McSchedulEaseCrew.apk below and open it on your phone to install.
+            McSchedulEaseCrew Android APK v${{ env.APP_VERSION }}, built from ${{ github.ref_name }} @ ${{ github.sha }}.
+            Download the .apk below and open it on your phone to install.
