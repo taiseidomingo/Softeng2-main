@@ -140,6 +140,8 @@ function aiSaveAvailability(
     ?string $startTime,
     ?string $endTime
 ): void {
+    $preferredShift = aiShiftForDb($preferredShift);
+
     $check = $conn->prepare(
         "SELECT id
          FROM crew_availability
@@ -294,6 +296,75 @@ function aiAvailabilityAllows(?array $availability, array $template, string $dat
     [$windowStart, $windowEnd] = aiInterval($window);
 
     return $candidateStart >= $windowStart && $candidateEnd <= $windowEnd;
+}
+
+/* Shift names are stored as GY in availability/templates but shown as Graveyard. */
+function aiNormalizeShift(string $shift): string {
+    $shift = trim($shift);
+    return strcasecmp($shift, 'GY') === 0 ? 'Graveyard' : $shift;
+}
+
+function aiShiftForDb(string $shift): string {
+    return strcasecmp(trim($shift), 'Graveyard') === 0 ? 'GY' : trim($shift);
+}
+
+/* Shorten a shift to the crew member's maximum length, keeping its start time. */
+function aiFitShiftLength(array $candidate, float $maxHours): array {
+    if ($maxHours <= 0 || aiHours($candidate) <= $maxHours) {
+        return $candidate;
+    }
+
+    [$start] = aiInterval($candidate);
+    $candidate['end_time'] = $start->modify('+' . (int)round($maxHours * 60) . ' minutes')->format('H:i:s');
+
+    return $candidate;
+}
+
+function aiAvailabilitySummary(array $av): string {
+    $parts = [];
+    $preferred = aiNormalizeShift((string)($av['preferred_shift'] ?? 'Any'));
+    $parts[] = ($preferred === '' || $preferred === 'Any') ? 'Any shift' : 'Prefers ' . $preferred;
+
+    if (!empty($av['available_start_time']) && !empty($av['available_end_time'])) {
+        $parts[] = date('g:i A', strtotime((string)$av['available_start_time'])) . '–' .
+            date('g:i A', strtotime((string)$av['available_end_time']));
+    }
+
+    return implode(' · ', $parts);
+}
+
+function aiIsLeaderPosition(array $member): bool {
+    $position = strtolower(trim((string)($member['position'] ?? '')));
+    return $position === 'team leader' || $position === 'supervisor';
+}
+
+/*
+ * How well a crew member fits a station, or null when they cannot work it.
+ * - trained at the station: best fit
+ * - trained elsewhere in the same department: can cross-cover
+ * - no training recorded at all: general crew, can cover any station
+ *   (Team Leaders and Supervisors are kept for their own roles instead)
+ */
+function aiStationFit(array $member, int $stationId, string $department, array $trained, array $trainedDepartments): ?array {
+    $crewId = (int)$member['id'];
+
+    if (!empty($trained[$crewId][$stationId])) {
+        return ['score' => 12, 'label' => 'trained'];
+    }
+
+    if (!empty($trainedDepartments[$crewId])) {
+        if (!empty($trainedDepartments[$crewId][strtolower($department)])) {
+            return ['score' => 3, 'label' => 'cross-cover within ' . $department];
+        }
+
+        return null;
+    }
+
+    if (aiIsLeaderPosition($member)) {
+        return null;
+    }
+
+    return ['score' => 0, 'label' => 'no station training recorded yet'];
 }
 
 function aiSameDateAssigned(array $rows, int $crewId, string $date): bool {
@@ -515,7 +586,32 @@ function aiGenerateDraft(mysqli $conn, string $weekStart, array $rules): array {
         $minimumDaysOff = (int)$rules['minimum_days_off_per_week'];
         $maxDaysScheduled = max(1, 7 - max(0, min(6, $minimumDaysOff)));
 
-        
+        // Which departments each crew member is trained in. Crew with no
+        // recorded training can still cover any station as general crew.
+        $stationDepartment = [];
+
+        foreach ($stations as $station) {
+            $stationDepartment[(int)$station['id']] = (string)$station['department'];
+        }
+
+        $trainedDepartments = [];
+
+        foreach ($trained as $trainedCrewId => $trainedStations) {
+            foreach (array_keys($trainedStations) as $trainedStationId) {
+                if (isset($stationDepartment[$trainedStationId])) {
+                    $trainedDepartments[$trainedCrewId][strtolower($stationDepartment[$trainedStationId])] = true;
+                }
+            }
+        }
+
+        $stats = [
+            'with_availability' => 0,
+            'without_availability' => 0,
+            'slots_required' => 0
+        ];
+
+        $weekDepartment = [];
+
 for ($dayOffset = 0; $dayOffset < 7; $dayOffset++) {
     $date = (new DateTimeImmutable($weekStart))
         ->modify('+' . $dayOffset . ' days')
@@ -528,60 +624,145 @@ for ($dayOffset = 0; $dayOffset < 7; $dayOffset++) {
         continue;
     }
 
-    // Build the remaining staffing slots for all departments.
-    $remainingSlots = [];
+    // Count the remaining staffing slots for each department.
+    $remaining = [];
+    $totals = [];
 
     foreach ($dailyRequirements as $req) {
         $department = (string)$req['department'];
         $required = max(0, (int)$req['required_min']);
-
         $alreadyAssigned = 0;
 
         foreach (array_merge($existing, $planned) as $row) {
             if (
                 $row['shift_date'] === $date &&
-                strcasecmp(
-                    (string)($row['department'] ?? ''),
-                    $department
-                ) === 0
+                strcasecmp((string)($row['department'] ?? ''), $department) === 0
             ) {
                 $alreadyAssigned++;
             }
         }
 
+        $stats['slots_required'] += $required;
         $slotsToFill = max(0, $required - $alreadyAssigned);
 
-        for ($slot = 1; $slot <= $slotsToFill; $slot++) {
-            $remainingSlots[] = [
-                'department' => $department,
-                'slot_number' => $slot,
-                'total_slots' => $slotsToFill
-            ];
+        if ($slotsToFill > 0) {
+            $remaining[$department] = $slotsToFill;
+            $totals[$department] = $slotsToFill;
         }
     }
 
-    /* Recalculate eligible candidates for every remaining slot. Process the slot with the fewest eligible crew members first. */
-
-    while (!empty($remainingSlots)) {
+    /* Fill one slot at a time. Each round re-checks every crew member against
+       the rules, then fills the department with the fewest eligible crew. */
+    while (!empty($remaining)) {
         $allRows = array_merge($existing, $planned);
-        $selectedSlotIndex = null;
-        $selectedCandidates = [];
+
+        // Shift options per crew member (rules that do not depend on station).
+        $crewOptions = [];
+
+        foreach ($crew as $member) {
+            $crewId = (int)$member['id'];
+
+            if (aiSameDateAssigned($allRows, $crewId, $date)) {
+                continue;
+            }
+
+            if (aiRequestBlocks($requests, $crewId, $date)) {
+                continue;
+            }
+
+            $availabilityRow = $availability[$crewId . '|' . $date] ?? null;
+
+            // Crew marked unavailable are never assigned.
+            if ($availabilityRow && (int)$availabilityRow['is_available'] !== 1) {
+                continue;
+            }
+
+            $employmentType = $member['employment_type'] ?? 'Regular';
+            $memberMaxShiftHours = ($employmentType === 'Regular') ? 8.0 : 6.0;
+
+            $weekHours = aiHoursForCrewWeek($allRows, $crewId, $weekStart, $weekEnd);
+            $days = aiDaysForCrewWeek($allRows, $crewId, $weekStart, $weekEnd);
+
+            if (!in_array($date, $days, true) && count($days) >= $maxDaysScheduled) {
+                continue;
+            }
+
+            foreach ($templates as $template) {
+                $candidate = [
+                    'crew_id' => $crewId,
+                    'shift_date' => $date,
+                    'start_time' => $template['start_time'],
+                    'end_time' => $template['end_time'],
+                    'shift_type' => $template['shift_type'],
+                    'break_minutes' => $breakMinutes
+                ];
+
+                // Part-time crew get the first hours of the shift, up to their limit.
+                $candidate = aiFitShiftLength($candidate, min($memberMaxShiftHours, $maxShiftHours));
+
+                // No submitted availability: allowed, scheduled by staffing rules.
+                if ($availabilityRow && !aiAvailabilityAllows($availabilityRow, $candidate, $date)) {
+                    continue;
+                }
+
+                $hours = aiHours($candidate);
+
+                if ($hours > $memberMaxShiftHours || $hours > $maxShiftHours) {
+                    continue;
+                }
+
+                if ($weekHours + $hours > $maxWeeklyHours) {
+                    continue;
+                }
+
+                if (aiRestConflict($allRows, $candidate, $crewId, $minRestHours)) {
+                    continue;
+                }
+
+                $score = 0.0;
+
+                if ($availabilityRow) {
+                    // Submitted availability always ranks ahead of none.
+                    $score += 20;
+
+                    $preferred = aiNormalizeShift((string)($availabilityRow['preferred_shift'] ?? 'Any'));
+
+                    if ($preferred === aiNormalizeShift((string)$template['shift_type'])) {
+                        $score += 30;
+                    } elseif ($preferred === 'Any' || $preferred === '') {
+                        $score += 10;
+                    }
+                }
+
+                // Balance weekly workload and spread crew across shifts.
+                $score -= $weekHours * 2.5;
+                $score -= count($days) * 5;
+                $score -= (int)($shiftLoad[$date . '|' . $template['shift_type']] ?? 0) * 0.8;
+
+                if (strcasecmp((string)$member['work_status'], 'Active') === 0) {
+                    $score += 2;
+                }
+
+                $crewOptions[$crewId][] = [
+                    'candidate' => $candidate,
+                    'score' => $score,
+                    'has_availability' => (bool)$availabilityRow
+                ];
+            }
+        }
+
+        $selectedDepartment = null;
+        $selectedBest = null;
         $fewestEligibleCrew = PHP_INT_MAX;
         $selectedBestScore = -INF;
 
-        foreach ($remainingSlots as $slotIndex => $slotInfo) {
-            $department = $slotInfo['department'];
-            $candidates = [];
+        foreach (array_keys($remaining) as $department) {
             $eligibleCrewIds = [];
-            $slotBestScore = -INF;
+            $best = null;
+            $bestScore = -INF;
 
             foreach ($stations as $station) {
-                if (
-                    strcasecmp(
-                        (string)$station['department'],
-                        $department
-                    ) !== 0
-                ) {
+                if (strcasecmp((string)$station['department'], $department) !== 0) {
                     continue;
                 }
 
@@ -590,222 +771,90 @@ for ($dayOffset = 0; $dayOffset < 7; $dayOffset++) {
                 foreach ($crew as $member) {
                     $crewId = (int)$member['id'];
 
-                    // Require verified station training.
-                    if (empty($trained[$crewId][$stationId])) {
+                    if (empty($crewOptions[$crewId])) {
                         continue;
                     }
 
-                    // One assignment per crew member per date.
-                    if (aiSameDateAssigned($allRows, $crewId, $date)) {
+                    $fit = aiStationFit($member, $stationId, $department, $trained, $trainedDepartments);
+
+                    if ($fit === null) {
                         continue;
                     }
 
-                    if (aiRequestBlocks($requests, $crewId, $date)) {
-                        continue;
-                    }
-
-                    $availabilityRow =
-                        $availability[$crewId . '|' . $date] ?? null;
-
-                    foreach ($templates as $template) {
-                        if (
-                            !aiAvailabilityAllows(
-                                $availabilityRow,
-                                $template,
-                                $date
-                            )
-                        ) {
-                            continue;
-                        }
-
-                        $candidate = [
-                            'crew_id' => $crewId,
-                            'station_id' => $stationId,
-                            'shift_date' => $date,
-                            'start_time' => $template['start_time'],
-                            'end_time' => $template['end_time'],
-                            'shift_type' => $template['shift_type'],
-                            'break_minutes' => $breakMinutes
-                        ];
-
-                        $hours = aiHours($candidate);
-
-                        $employmentType =
-                            $member['employment_type'] ?? 'Regular';
-
-                        $memberMaxShiftHours =
-                            ($employmentType === 'Regular') ? 8.0 : 6.0;
-
-                        if (
-                            $hours > $memberMaxShiftHours ||
-                            $hours > $maxShiftHours
-                        ) {
-                            continue;
-                        }
-
-                        if (
-                            aiRestConflict(
-                                $allRows,
-                                $candidate,
-                                $crewId,
-                                $minRestHours
-                            )
-                        ) {
-                            continue;
-                        }
-
-                        $weekHours = aiHoursForCrewWeek(
-                            $allRows,
-                            $crewId,
-                            $weekStart,
-                            $weekEnd
-                        );
-
-                        if ($weekHours + $hours > $maxWeeklyHours) {
-                            continue;
-                        }
-
-                        $days = aiDaysForCrewWeek(
-                            $allRows,
-                            $crewId,
-                            $weekStart,
-                            $weekEnd
-                        );
-
-                        if (
-                            !in_array($date, $days, true) &&
-                            count($days) >= $maxDaysScheduled
-                        ) {
-                            continue;
-                        }
-
-                        // Candidate fairness and preference score.
-                        $score = 0.0;
-
-                        $preferred =
-                            $availabilityRow['preferred_shift'] ?? 'Any';
-
-                        $templateShift =
-                            ((string)$template['shift_type'] === 'GY')
-                                ? 'Graveyard'
-                                : (string)$template['shift_type'];
-
-                        if ($preferred === $templateShift) {
-                            $score += 30;
-                        } elseif (
-                            $preferred === 'Any' ||
-                            $preferred === ''
-                        ) {
-                            $score += 10;
-                        }
-
-                        // Balance weekly workload.
-                        $score -= $weekHours * 2.5;
-                        $score -= count($days) * 5;
+                    foreach ($crewOptions[$crewId] as $option) {
+                        $score = $option['score'] + $fit['score'];
 
                         // Previous station experience.
-                        $score += min(
-                            8,
-                            (int)($history[$crewId][$stationId] ?? 0)
-                        );
+                        $score += min(8, (int)($history[$crewId][$stationId] ?? 0));
 
-                        // Distribute work across stations and shifts.
-                        $score -= (int)(
-                            $stationLoad[$date . '|' . $stationId] ?? 0
-                        ) * 1.5;
-
-                        $score -= (int)(
-                            $shiftLoad[$date . '|' . $template['shift_type']] ?? 0
-                        ) * 0.8;
-
-                        if (
-                            strcasecmp(
-                                (string)$member['work_status'],
-                                'Active'
-                            ) === 0
-                        ) {
-                            $score += 2;
+                        // Keep general crew in one department for the week.
+                        if (isset($weekDepartment[$crewId][strtolower($department)])) {
+                            $score += 6;
                         }
 
-                        $candidateRow = $candidate + [
-                            'crew_name' => $member['name'],
-                            'station_name' => $station['station_name'],
-                            'department' => $department
-                        ];
-
-                        $candidates[] = [
-                            'row' => $candidateRow,
-                            'score' => $score
-                        ];
+                        // Distribute work across stations.
+                        $score -= (int)($stationLoad[$date . '|' . $stationId] ?? 0) * 1.5;
 
                         $eligibleCrewIds[$crewId] = true;
 
-                        if ($score > $slotBestScore) {
-                            $slotBestScore = $score;
+                        if ($score > $bestScore) {
+                            $bestScore = $score;
+                            $best = $option['candidate'] + [
+                                'station_id' => $stationId,
+                                'crew_name' => $member['name'],
+                                'station_name' => $station['station_name'],
+                                'department' => $department,
+                                'fit' => $fit['label'],
+                                'has_availability' => $option['has_availability']
+                            ];
                         }
                     }
                 }
             }
 
-// Count unique eligible crew, not station/template combinations.
             $eligibleCount = count($eligibleCrewIds);
 
-// A slot with no eligible crew is the most constrained.
             if (
                 $eligibleCount < $fewestEligibleCrew ||
-                (
-                    $eligibleCount === $fewestEligibleCrew &&
-                    $slotBestScore > $selectedBestScore
-                )
+                ($eligibleCount === $fewestEligibleCrew && $bestScore > $selectedBestScore)
             ) {
                 $fewestEligibleCrew = $eligibleCount;
-                $selectedBestScore = $slotBestScore;
-                $selectedSlotIndex = $slotIndex;
-                $selectedCandidates = $candidates;
+                $selectedBestScore = $bestScore;
+                $selectedDepartment = $department;
+                $selectedBest = $best;
             }
         }
 
-        if ($selectedSlotIndex === null) {
+        if ($selectedDepartment === null) {
             break;
         }
 
-        $selectedSlot = $remainingSlots[$selectedSlotIndex];
-
-// No eligible candidate exists for this remaining slot.
-        if (empty($selectedCandidates)) {
-            $unfilled[] = $date . ': could not fill ' .
-                $selectedSlot['department'] .
-                ' staffing slot ' .
-                $selectedSlot['slot_number'] .
-                ' of ' .
-                $selectedSlot['total_slots'] .
-                '. No eligible crew member currently satisfies all scheduling rules.';
-
-            array_splice($remainingSlots, $selectedSlotIndex, 1);
+        // Nobody left who satisfies the rules for this department today.
+        if ($selectedBest === null) {
+            $left = $remaining[$selectedDepartment];
+            $unfilled[] = $date . ': ' . $left . ' of ' . $totals[$selectedDepartment] . ' ' .
+                $selectedDepartment . ' slot(s) left unfilled. No remaining crew member satisfies ' .
+                'the scheduling rules (rest periods, weekly hours, days off, leave, or availability).';
+            unset($remaining[$selectedDepartment]);
             continue;
         }
 
-// Choose the highest-scoring candidate for the most constrained slot.
-        $best = null;
-        $bestScore = -INF;
-
-        foreach ($selectedCandidates as $candidateOption) {
-            if ($candidateOption['score'] > $bestScore) {
-                $bestScore = $candidateOption['score'];
-                $best = $candidateOption['row'];
-            }
-        }
-
-        if ($best === null) {
-            array_splice($remainingSlots, $selectedSlotIndex, 1);
-            continue;
-        }
-
+        $best = $selectedBest;
         $best['status'] = 'draft';
-        $best['schedule_notes'] =
-            '[AI-DRAFT] AI-assisted schedule generated using dynamic scarcity-based assignment; manager review required.';
+        $best['schedule_notes'] = '[AI-DRAFT] ' .
+            ($best['has_availability']
+                ? 'Matched to submitted availability.'
+                : 'No availability submitted; assigned by staffing rules.') .
+            ' Station: ' . $best['fit'] . '. Manager review required.';
+
+        if ($best['has_availability']) {
+            $stats['with_availability']++;
+        } else {
+            $stats['without_availability']++;
+        }
 
         $planned[] = $best;
+        $weekDepartment[(int)$best['crew_id']][strtolower($selectedDepartment)] = true;
 
         $stationLoad[$date . '|' . $best['station_id']] =
             (int)($stationLoad[$date . '|' . $best['station_id']] ?? 0) + 1;
@@ -813,12 +862,16 @@ for ($dayOffset = 0; $dayOffset < 7; $dayOffset++) {
         $shiftLoad[$date . '|' . $best['shift_type']] =
             (int)($shiftLoad[$date . '|' . $best['shift_type']] ?? 0) + 1;
 
-        // Remove the filled slot and recalculate the remaining candidates.
-        array_splice($remainingSlots, $selectedSlotIndex, 1);
+        $remaining[$selectedDepartment]--;
+
+        if ($remaining[$selectedDepartment] <= 0) {
+            unset($remaining[$selectedDepartment]);
+        }
     }
 }
 // Plan separate Team Leader Support assignments. These do not count toward Kitchen or Service staffing.
         $supportPlanned = [];
+        $supportShiftLoad = [];
 
         $teamLeaders = array_values(array_filter(
             $crew,
@@ -861,11 +914,11 @@ for ($dayOffset = 0; $dayOffset < 7; $dayOffset++) {
                 $bestSupport = null;
                 $bestSupportScore = -INF;
 
-                foreach ($templates as $template) {
-                    if (!aiAvailabilityAllows($availabilityRow, $template, $date)) {
-                        continue;
-                    }
+                if ($availabilityRow && (int)$availabilityRow['is_available'] !== 1) {
+                    continue;
+                }
 
+                foreach ($templates as $template) {
                     $candidate = [
                         'crew_id' => $leaderId,
                         'station_id' => null,
@@ -875,6 +928,12 @@ for ($dayOffset = 0; $dayOffset < 7; $dayOffset++) {
                         'shift_type' => $template['shift_type'],
                         'break_minutes' => $breakMinutes
                     ];
+
+                    $candidate = aiFitShiftLength($candidate, min($leaderMaxShiftHours, $maxShiftHours));
+
+                    if ($availabilityRow && !aiAvailabilityAllows($availabilityRow, $candidate, $date)) {
+                        continue;
+                    }
 
                     $hours = aiHours($candidate);
 
@@ -914,19 +973,20 @@ for ($dayOffset = 0; $dayOffset < 7; $dayOffset++) {
                         continue;
                     }
 
-                    $preferred = $availabilityRow['preferred_shift'] ?? 'Any';
-
-                    $templateShift = ((string)$template['shift_type'] === 'GY')
-                        ? 'Graveyard'
-                        : (string)$template['shift_type'];
-
                     $score = 0.0;
 
-                    if ($preferred === $templateShift) {
-                        $score += 30;
-                    } elseif ($preferred === 'Any' || $preferred === '') {
-                        $score += 10;
+                    if ($availabilityRow) {
+                        $preferred = aiNormalizeShift((string)($availabilityRow['preferred_shift'] ?? 'Any'));
+
+                        if ($preferred === aiNormalizeShift((string)$template['shift_type'])) {
+                            $score += 30;
+                        } elseif ($preferred === 'Any' || $preferred === '') {
+                            $score += 10;
+                        }
                     }
+
+                    // Spread leader support across shifts instead of always the earliest.
+                    $score -= (int)($supportShiftLoad[$date . '|' . $template['shift_type']] ?? 0) * 3;
 
                     $score -= $weekHours * 2.5;
                     $score -= count($days) * 5;
@@ -948,6 +1008,8 @@ for ($dayOffset = 0; $dayOffset < 7; $dayOffset++) {
 
                 if ($bestSupport !== null) {
                     $supportPlanned[] = $bestSupport;
+                    $supportShiftLoad[$date . '|' . $bestSupport['shift_type']] =
+                        (int)($supportShiftLoad[$date . '|' . $bestSupport['shift_type']] ?? 0) + 1;
                 }
             }
         }
@@ -1036,7 +1098,8 @@ for ($dayOffset = 0; $dayOffset < 7; $dayOffset++) {
             ' unfilled staffing slot(s). ' .
             count($supportPlanned) .
             ' Team Leader Support assignment(s) planned. ' .
-            'Availability, preferences, training, workload, rest periods, and station history were considered.';
+            $stats['with_availability'] . ' station assignment(s) used submitted availability; ' .
+            $stats['without_availability'] . ' were filled by staffing rules because no availability was submitted.';
 
         $run = $conn->prepare(
             "INSERT INTO ai_schedule_runs
@@ -1052,7 +1115,12 @@ for ($dayOffset = 0; $dayOffset < 7; $dayOffset++) {
 
         return [
             'created' => $count,
-            'unfilled' => $unfilled
+            'unfilled' => $unfilled,
+            'station_count' => count($planned),
+            'support_count' => count($supportPlanned),
+            'with_availability' => $stats['with_availability'],
+            'without_availability' => $stats['without_availability'],
+            'slots_required' => $stats['slots_required']
         ];
     } catch (Throwable $e) {
         $conn->rollback();
@@ -1085,6 +1153,24 @@ function aiAnalyzeWeek(mysqli $conn, string $weekStart, array $rules): array {
         static fn($r) => $r['shift_date'] >= $weekStart && $r['shift_date'] <= $weekEnd
     ));
 
+    // Crew with any recorded station training (others are general crew).
+    $crewWithTraining = [];
+    $trainedPairs = [];
+    $trainingResult = $conn->query(
+        "SELECT cs.crew_id, cs.station_id, s.department
+         FROM crew_stations cs
+         JOIN stations s ON s.id = cs.station_id
+         WHERE cs.is_trained = 1"
+    );
+
+    while ($t = $trainingResult->fetch_assoc()) {
+        $crewWithTraining[(int)$t['crew_id']][strtolower((string)$t['department'])] = true;
+        $trainedPairs[(int)$t['crew_id'] . '|' . (int)$t['station_id']] = true;
+    }
+
+    $noAvailability = [];
+    $untrained = [];
+
     $byCrew = [];
 
     foreach ($rows as $row) {
@@ -1116,7 +1202,7 @@ function aiAnalyzeWeek(mysqli $conn, string $weekStart, array $rules): array {
         $av = $availability[$crewId . '|' . $date] ?? null;
 
         if (!$av) {
-            $add('critical', $date, $row['crew_name'] . ' has no availability record for this date.');
+            $noAvailability[$date][] = $row['crew_name'];
         } elseif ((int)$av['is_available'] !== 1) {
             $add('critical', $date, $row['crew_name'] . ' is scheduled on a date marked unavailable.');
         } elseif (!aiAvailabilityAllows(
@@ -1131,35 +1217,22 @@ function aiAnalyzeWeek(mysqli $conn, string $weekStart, array $rules): array {
             $add('critical', $date, $row['crew_name'] . ' has an approved leave/day-off request covering this date.');
         }
 
-        if (!empty($row['station_id'])) {
-            $stmt = $conn->prepare(
-                "SELECT id
-                 FROM crew_stations
-                 WHERE crew_id = ? AND station_id = ? AND is_trained = 1
-                 LIMIT 1"
-            );
+        if (!empty($row['station_id']) && empty($trainedPairs[$crewId . '|' . (int)$row['station_id']])) {
+            $department = strtolower((string)($row['department'] ?? ''));
 
-            $stationId = (int)$row['station_id'];
-            $stmt->bind_param('ii', $crewId, $stationId);
-            $stmt->execute();
-
-            $trained = $stmt->get_result()->num_rows > 0;
-            $stmt->close();
-
-            if (!$trained) {
+            if (!empty($crewWithTraining[$crewId]) && empty($crewWithTraining[$crewId][$department])) {
                 $add(
-                    'critical',
+                    'warning',
                     $date,
-                    $row['crew_name'] . ' is assigned to a station without a recorded training qualification.'
+                    $row['crew_name'] . ' is assigned outside the department they are trained in.'
                 );
+            } else {
+                $untrained[$date][] = $row['crew_name'] . ' (' . ($row['station_name'] ?? 'station') . ')';
             }
         }
 
-        $preferredShift = (string)($av['preferred_shift'] ?? 'Any');
-
-        $assignedShift = ((string)$row['shift_type'] === 'GY')
-            ? 'Graveyard'
-            : (string)$row['shift_type'];
+        $preferredShift = aiNormalizeShift((string)($av['preferred_shift'] ?? 'Any'));
+        $assignedShift = aiNormalizeShift((string)$row['shift_type']);
 
         if (
             $av &&
@@ -1174,6 +1247,23 @@ function aiAnalyzeWeek(mysqli $conn, string $weekStart, array $rules): array {
                 $assignedShift . ' but prefers ' . $preferredShift . '.'
             );
         }
+    }
+
+    foreach ($noAvailability as $date => $names) {
+        $add(
+            'info',
+            $date,
+            count($names) . ' scheduled crew member(s) have not submitted availability for this date, ' .
+            'so they were placed by staffing rules: ' . implode(', ', $names) . '.'
+        );
+    }
+
+    foreach ($untrained as $date => $names) {
+        $add(
+            'info',
+            $date,
+            'No station training is recorded yet for: ' . implode(', ', $names) . '.'
+        );
     }
 
     $seenPairs = [];
@@ -1318,6 +1408,14 @@ function aiAnalyzeWeek(mysqli $conn, string $weekStart, array $rules): array {
             }
         }
     }
+
+    $severityOrder = ['critical' => 0, 'warning' => 1, 'info' => 2];
+
+    usort(
+        $issues,
+        static fn($a, $b) => [($severityOrder[$a['severity']] ?? 3), $a['date']]
+            <=> [($severityOrder[$b['severity']] ?? 3), $b['date']]
+    );
 
     return [
         'rows' => $weekRows,
@@ -1491,8 +1589,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $extra = $result['unfilled'];
 
-            $message = 'AI draft generated: ' . $result['created'] .
-                ' assignment(s) saved. Review the conflicts and staffing warnings before publishing.';
+            $message = 'AI draft generated: ' . $result['station_count'] . ' station assignment(s)' .
+                ($result['support_count'] ? ' and ' . $result['support_count'] . ' Team Leader Support shift(s)' : '') .
+                ' saved. ' . $result['with_availability'] . ' matched submitted availability; ' .
+                $result['without_availability'] . ' were filled from staffing rules because that crew member ' .
+                'has not submitted availability yet.' .
+                ($result['unfilled'] ? ' Some slots are still unfilled (listed below).' : ' Every required slot is filled.') .
+                ' Review before publishing.';
 
             aiRedirect(
                 $weekStart,
@@ -2096,6 +2199,10 @@ body{
 
 .pill.critical{background:#fde7e5;color:#922b20}
 .pill.warning{background:#fff0c2;color:#755500}
+.pill.info{background:#e6eef9;color:#244a7a}
+.pill.unavailable{background:#fde7e5;color:#922b20}
+.pill.available{background:#dff3e4;color:#23623a}
+.pill.unknown{background:#eeeae6;color:#5d554f}
 .pill.draft{background:#fff0c2;color:#755500}
 .pill.published{background:#dff3e4;color:#23623a}
 
@@ -2336,8 +2443,9 @@ tbody tr:hover{background:#f5c54222}
     <small>AI-ASSISTED WORKFORCE PLANNING</small>
     <h1>Weekly Scheduling Engine</h1>
     <p>
-        Generate a draft using crew availability, preferred shifts, station training,
-        workload fairness, rest periods, weekly-hour limits, and configured staffing targets.
+        Generate a draft from your staffing rules, station training, workload fairness,
+        rest periods and weekly-hour limits. Crew who submitted availability are scheduled
+        inside it first; crew who have not submitted yet are still placed by the staffing rules.
         Review all warnings and adjust the draft before publishing.
     </p>
 </section>
@@ -2438,7 +2546,8 @@ tbody tr:hover{background:#f5c54222}
             <strong><?= aiH(date('M j, Y', strtotime($weekStart))) ?></strong>
             –
             <strong><?= aiH(date('M j, Y', strtotime($weekEnd))) ?></strong>.
-            Save crew availability before generating the AI draft.
+            The draft fills every required slot it can, even before crew submit availability.
+            Generate again after availability comes in to update the draft.
         </p>
 
     </div>
@@ -2456,8 +2565,10 @@ tbody tr:hover{background:#f5c54222}
 
         <p class="muted">
             Set each crew member's availability for the selected week.
-            <strong>Not set</strong> means the AI scheduler will not assign that crew member
-            on that date. For Available entries, you may specify a time window and preferred shift.
+            Crew can also submit this themselves from the crew portal.
+            <strong>Not set</strong> means the AI scheduler may still assign that crew member using the
+            staffing rules; <strong>Unavailable</strong> means they are never assigned on that date.
+            For Available entries, the AI keeps shifts inside the time window and favours the preferred shift.
         </p>
 
         <div class="availability-legend">
@@ -2559,7 +2670,7 @@ tbody tr:hover{background:#f5c54222}
                                             : 'unavailable';
                                     }
 
-                                    $preferred = $av['preferred_shift'] ?? 'Any';
+                                    $preferred = aiNormalizeShift((string)($av['preferred_shift'] ?? 'Any'));
 
                                     $startValue = !empty($av['available_start_time'])
                                         ? substr($av['available_start_time'], 0, 5)
@@ -2686,7 +2797,7 @@ tbody tr:hover{background:#f5c54222}
     <div class="stat">
         <div class="stat-label">Warnings</div>
         <div class="stat-value"><?= $warningCount ?></div>
-        <div class="stat-note">Includes staffing shortfalls and preference mismatches</div>
+        <div class="stat-note">Preference mismatches and out-of-window shifts</div>
     </div>
 
 </section>
@@ -2759,7 +2870,7 @@ tbody tr:hover{background:#f5c54222}
         <div class="panel-body">
             <div class="empty">
                 No schedules found for this week.
-                Save crew availability, generate an AI draft, or create schedules manually.
+                Generate an AI draft or create schedules manually.
             </div>
         </div>
 
@@ -2776,6 +2887,7 @@ tbody tr:hover{background:#f5c54222}
                         <th>Shift</th>
                         <th>Time</th>
                         <th>Hours</th>
+                        <th>Availability</th>
                         <th>Status</th>
                         <th>Action</th>
                     </tr>
@@ -2817,6 +2929,21 @@ tbody tr:hover{background:#f5c54222}
                             </td>
 
                             <td><?= number_format(aiHours($row), 1) ?></td>
+
+                            <td>
+                                <?php $rowAv = $availability[(int)$row['crew_id'] . '|' . $row['shift_date']] ?? null; ?>
+                                <?php if (!$rowAv): ?>
+                                    <span class="pill unknown">Not submitted</span>
+                                <?php elseif ((int)$rowAv['is_available'] !== 1): ?>
+                                    <span class="pill unavailable">Unavailable</span>
+                                <?php else: ?>
+                                    <span class="pill available">Available</span>
+                                    <br>
+                                    <span class="muted">
+                                        <?= aiH(aiAvailabilitySummary($rowAv)) ?>
+                                    </span>
+                                <?php endif; ?>
+                            </td>
 
                             <td>
                                 <span class="pill <?= strtolower((string)$row['status']) === 'published' ? 'published' : 'draft' ?>">
