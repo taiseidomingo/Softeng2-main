@@ -869,6 +869,23 @@ for ($dayOffset = 0; $dayOffset < 7; $dayOffset++) {
         }
     }
 }
+// Explain a shortfall in plain terms: usually there are simply not enough crew.
+        if ($unfilled) {
+            $stationCrew = count(array_filter($crew, static fn($m) => !aiIsLeaderPosition($m)));
+            $daysPerCrew = max(1, min($maxDaysScheduled, (int)floor($maxWeeklyHours / max(1, $maxShiftHours))));
+            $crewNeeded = (int)ceil($stats['slots_required'] / $daysPerCrew);
+
+            array_unshift(
+                $unfilled,
+                'Not enough crew to cover the week: the staffing rules need ' . $stats['slots_required'] .
+                ' Kitchen/Service shifts, and with the ' . (int)$maxWeeklyHours . '-hour weekly limit each crew member ' .
+                'can cover about ' . $daysPerCrew . ' shifts. That needs about ' . $crewNeeded .
+                ' active crew members; there are ' . $stationCrew . ' (Team Leaders and Supervisors not counted). ' .
+                'Crew already on a manual or published shift that day, on approved leave, or marked unavailable ' .
+                'cannot be used again. Add crew in Crew Management (or lower the staffing requirements) and generate again.'
+            );
+        }
+
 // Plan separate Team Leader Support assignments. These do not count toward Kitchen or Service staffing.
         $supportPlanned = [];
         $supportShiftLoad = [];
