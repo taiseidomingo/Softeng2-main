@@ -18,7 +18,7 @@ if (
     if (($_SESSION['role'] ?? '') === 'manager') {
         header('Location: ../admin/Dashboard.php');
     } else {
-        header('Location: ../../index.php');
+        header('Location: crew_login.php');
     }
     exit;
 }

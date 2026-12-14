@@ -717,6 +717,11 @@ footer {
                         <span>Review crew concerns and feedback.</span>
                     </a>
 
+                    <a class="quick-link" href="bookings/Bookings.php">
+                        <strong>Customer Bookings</strong>
+                        <span>Review and confirm bookings from the customer site.</span>
+                    </a>
+
                     <a class="quick-link" href="accounts/Admin%20Account.php">
                         <strong>Admin Account</strong>
                         <span>View administrator accounts.</span>

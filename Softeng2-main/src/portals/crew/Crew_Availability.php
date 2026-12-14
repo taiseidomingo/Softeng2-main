@@ -14,7 +14,7 @@ if (
     if (($_SESSION['role'] ?? '') === 'manager') {
         header('Location: ../admin/Dashboard.php');
     } else {
-        header('Location: ../../index.php');
+        header('Location: crew_login.php');
     }
     exit;
 }
@@ -125,7 +125,7 @@ try {
         }
 
         session_destroy();
-        header('Location: ../../index.php?deactivated=1');
+        header('Location: crew_login.php?deactivated=1');
         exit;
     }
 
