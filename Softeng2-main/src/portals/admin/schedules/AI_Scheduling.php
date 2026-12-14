@@ -1727,8 +1727,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $emailSent = 0;
             $emailFailed = 0;
             $emailSkipped = 0;
+            $emailEnabled = mcse_email_enabled();
 
             foreach ($newlyPublished as $publishedRow) {
+                if (!$emailEnabled) {
+                    continue;
+                }
+
                 $recipient = trim((string)($publishedRow['crew_email'] ?? ''));
 
                 if ($recipient === '' || !filter_var($recipient, FILTER_VALIDATE_EMAIL)) {
@@ -1765,6 +1770,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $publishMessage = 'Published ' . $publishedCount .
                 ' draft schedule(s).';
+
+            if (!$emailEnabled) {
+                $publishMessage .= ' Crew can see their shifts in the crew app and portal. (Email notifications are turned off.)';
+            }
 
             if ($emailSent > 0) {
                 $publishMessage .= ' Email notification sent for ' . $emailSent . ' schedule(s).';

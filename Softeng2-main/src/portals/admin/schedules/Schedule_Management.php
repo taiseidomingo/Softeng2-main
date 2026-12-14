@@ -243,6 +243,12 @@ try {
                     );
                 }
 
+                if (!mcse_email_enabled()) {
+                    goBack(
+                        'Schedule published. The crew member can see it in the crew app and portal. (Email notifications are turned off.)'
+                    );
+                }
+
                 $recipient = trim((string)($schedule['crew_email'] ?? ''));
 
                 if (
