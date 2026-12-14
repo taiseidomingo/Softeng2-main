@@ -2,6 +2,7 @@
 require_once '../../../shared/config/session.php';
 require_once '../../../shared/config/connect.php';
 require_once __DIR__ . '/../../../shared/schedule_email.php';
+require_once __DIR__ . '/../../../shared/crew_notify.php';
 
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 if (session_status() !== PHP_SESSION_ACTIVE) {
@@ -1649,7 +1650,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             try {
                 $pendingStmt = $conn->prepare(
-                    "SELECT s.id, s.shift_date, s.start_time, s.end_time,
+                    "SELECT s.id, s.crew_id, s.shift_date, s.start_time, s.end_time,
                             c.name AS crew_name, c.email AS crew_email,
                             st.station_name
                      FROM schedules s
@@ -1684,7 +1685,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt = $conn->prepare(
                     "UPDATE schedules
                      SET status = 'published',
-                         published_at = COALESCE(published_at, NOW())
+                         published_at = COALESCE(published_at, NOW()),
+                         -- AI reasoning notes are for managers; crew should not see them.
+                         schedule_notes = CASE
+                             WHEN schedule_notes LIKE '[AI-DRAFT]%' THEN NULL
+                             ELSE schedule_notes
+                         END
                      WHERE shift_date BETWEEN ? AND ?
                        AND status = 'draft'
                        AND schedule_source = 'ai'"
@@ -1722,6 +1728,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $conn->rollback();
                 throw $publishError;
             }
+
+            // In-app notification for every crew member with newly published shifts.
+            mcse_notify_crew_published($conn, $newlyPublished);
 
             // Notify each crew member only for a schedule that changed from Draft to Published in this operation. Failed email delivery does not undo publication; it is reported separately to the manager.
             $emailSent = 0;

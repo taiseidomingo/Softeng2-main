@@ -160,6 +160,9 @@ try {
     foreach ($schedules as &$schedule) {
         $schedule['id'] = (int)$schedule['id'];
         $schedule['break_minutes'] = (int)($schedule['break_minutes'] ?? 0);
+        // Notes written by the AI scheduler ("[AI-DRAFT] ...") are for managers only.
+        $note = trim((string)($schedule['schedule_notes'] ?? ''));
+        $schedule['schedule_notes'] = ($note === '' || stripos($note, '[AI-DRAFT]') === 0) ? null : $note;
     }
     unset($schedule);
 
