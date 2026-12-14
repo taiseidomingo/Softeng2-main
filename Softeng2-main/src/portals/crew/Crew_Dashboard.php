@@ -2027,7 +2027,7 @@ footer {
 
     <nav class="nav">
 
-        <a class="nav-link" href="../../shared/logout.php">
+        <a class="nav-link" href="../../shared/crew_logout.php">
             <span class="nav-icon">↪</span>
             <span class="nav-text">Log Out</span>
         </a>

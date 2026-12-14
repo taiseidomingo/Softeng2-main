@@ -22,4 +22,5 @@ export const API_ENDPOINTS = {
   login: `${API_BASE_URL}/crew_login.php`,
   dashboard: `${API_BASE_URL}/crew_dashboard.php`,
   schedule: `${API_BASE_URL}/crew_schedule.php`,
+  portal: `${API_BASE_URL}/crew_portal.php`,
 };

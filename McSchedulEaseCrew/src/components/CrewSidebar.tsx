@@ -4,18 +4,25 @@ import { router, usePathname } from 'expo-router';
 
 import { Brand } from '@/constants/brand';
 
-type Route = '/dashboard' | '/schedule';
+type Route =
+  | '/dashboard'
+  | '/schedule'
+  | '/availability'
+  | '/requests'
+  | '/inquiries'
+  | '/notifications'
+  | '/profile';
 
 type MenuItem = { label: string; icon: string; route?: Route };
 
 const menuItems: MenuItem[] = [
   { label: 'Dashboard', icon: '⌂', route: '/dashboard' },
   { label: 'My Schedule', icon: '▦', route: '/schedule' },
-  { label: 'Availability', icon: '◷' },
-  { label: 'Notifications', icon: '✉' },
-  { label: 'Leave / day-off requests', icon: '✓' },
-  { label: 'My profile', icon: '☺' },
-  { label: 'Settings', icon: '⚙' },
+  { label: 'Availability', icon: '◷', route: '/availability' },
+  { label: 'Leave / day-off requests', icon: '✓', route: '/requests' },
+  { label: 'Ask my manager', icon: '?', route: '/inquiries' },
+  { label: 'Notifications', icon: '✉', route: '/notifications' },
+  { label: 'Profile & password', icon: '☺', route: '/profile' },
 ];
 
 type PanelProps = {

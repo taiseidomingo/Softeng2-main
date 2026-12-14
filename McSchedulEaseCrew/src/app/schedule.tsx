@@ -41,6 +41,7 @@ import CrewShell from '@/components/CrewShell';
 import { Brand, shiftColors } from '@/constants/brand';
 import { useResponsive } from '@/hooks/use-responsive';
 import { confirmAction, showMessage } from '@/lib/dialogs';
+import { logoutCrew } from '@/lib/crew-api';
 
 function formatDate(date: Date) {
   const year = date.getFullYear();
@@ -265,14 +266,9 @@ export default function ScheduleScreen() {
 
     if (!confirmed) return;
 
-    await SecureStore.deleteItemAsync('crew_auth_token');
-    await SecureStore.deleteItemAsync('crew_user');
-    router.replace('/');
+    await logoutCrew();
   };
 
-  const showComingSoon = (section: string) => {
-    showMessage(section, 'This section is not available yet.');
-  };
 
   const openScheduleDetails = (item: Schedule) => {
     showMessage(
@@ -527,7 +523,6 @@ export default function ScheduleScreen() {
       subtitle="Your published shifts. Select a day to see its details."
       crewName={crewName}
       onLogout={handleLogout}
-      onComingSoon={showComingSoon}
       refreshing={refreshing}
       onRefresh={onRefresh}
     >
