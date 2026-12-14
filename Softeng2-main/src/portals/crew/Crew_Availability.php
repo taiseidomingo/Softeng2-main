@@ -14,7 +14,7 @@ if (
     if (($_SESSION['role'] ?? '') === 'manager') {
         header('Location: ../admin/Dashboard.php');
     } else {
-        header('Location: ../../index.php');
+        header('Location: crew_login.php');
     }
     exit;
 }
@@ -125,7 +125,7 @@ try {
         }
 
         session_destroy();
-        header('Location: ../../index.php?deactivated=1');
+        header('Location: crew_login.php?deactivated=1');
         exit;
     }
 
@@ -294,7 +294,9 @@ if (
         FILTER_VALIDATE_INT
     );
 
-    if ($selectedStationId === false || $selectedStationId <= 0) {
+    if ($form['station_id'] === '') {
+        // Station is optional: "Any station I am qualified for".
+    } elseif ($selectedStationId === false || $selectedStationId <= 0) {
         $errors[] = 'Please select a valid station.';
     } else {
         $stationValid = false;
@@ -373,8 +375,9 @@ if (
     if (empty($errors)) {
         $availableDate = $form['available_date'];
         $isAvailable = (int)$form['is_available'];
-        $preferredShift = $form['preferred_shift'];
-        $stationId = (int)$form['station_id'];
+        // The database stores the Graveyard shift as GY.
+        $preferredShift = $form['preferred_shift'] === 'Graveyard' ? 'GY' : $form['preferred_shift'];
+        $stationId = $form['station_id'] === '' ? null : (int)$form['station_id'];
 
         $startTime = $hasStartTime
             ? $form['available_start_time'] . ':00'
@@ -784,7 +787,7 @@ try {
         $availabilityRecords[] = [
             'available_date' => $recordDate,
             'is_available' => $recordAvailable,
-            'preferred_shift' => $recordShift,
+            'preferred_shift' => $recordShift === 'GY' ? 'Graveyard' : $recordShift,
             'station_id' => $recordStationId,
             'station_name' => $recordStationName,
             'department' => $recordDepartment,
@@ -1723,9 +1726,10 @@ footer {
     }
 }
 </style>
+    <link rel="stylesheet" href="../../assets/css/mcs-theme.css">
 </head>
 
-<body>
+<body class="mcs-app">
 
 <aside class="sidebar">
 
@@ -1739,7 +1743,7 @@ footer {
 
         <div class="brand-text">
             <strong>McSchedulEase</strong>
-            <small>CREW PORTAL</small>
+            <small>Crew portal</small>
         </div>
     </div>
 
@@ -1825,7 +1829,7 @@ footer {
         <?php endif; ?>
 
         <section class="overview">
-            <small>CREW AVAILABILITY</small>
+            <small>Crew availability</small>
             <h2>Manage Your Availability</h2>
             <p>
                 Let your manager know which dates you can work and which shifts
@@ -1940,8 +1944,8 @@ footer {
                         <div class="field full-width">
                             <label for="station_id">Preferred Station</label>
 
-                            <select id="station_id" name="station_id" required>
-                                <option value="">Select qualified station</option>
+                            <select id="station_id" name="station_id">
+                                <option value="">Any station</option>
 
                                 <?php foreach ($crewStations as $station): ?>
                                     <option
@@ -1956,7 +1960,7 @@ footer {
                             </select>
 
                             <p class="hint">
-                                Only stations assigned to your crew account are listed.
+                                Optional. Only stations assigned to your crew account are listed.
                             </p>
                         </div>
 
@@ -2856,5 +2860,6 @@ document.addEventListener('DOMContentLoaded', function () {
 });
 </script>
 
+<script src="../../assets/script/mcs-theme.js"></script>
 </body>
 </html>

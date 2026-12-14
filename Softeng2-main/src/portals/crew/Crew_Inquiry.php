@@ -18,7 +18,7 @@ if (
     if (($_SESSION['role'] ?? '') === 'manager') {
         header('Location: ../admin/Dashboard.php');
     } else {
-        header('Location: ../../index.php');
+        header('Location: crew_login.php');
     }
     exit;
 }
@@ -958,9 +958,10 @@ footer {
 
 </style>
 
+    <link rel="stylesheet" href="../../assets/css/mcs-theme.css">
 </head>
 
-<body>
+<body class="mcs-app">
 
 <!-- ==========================================
      SIDEBAR
@@ -979,7 +980,7 @@ footer {
 
         <div class="brand-text">
             <strong>McSchedulEase</strong>
-            <small>CREW PORTAL</small>
+            <small>Crew portal</small>
         </div>
 
     </div>
@@ -1444,5 +1445,6 @@ footer {
     </div>
 
 </main>
+<script src="../../assets/script/mcs-theme.js"></script>
 </body>
 </html>

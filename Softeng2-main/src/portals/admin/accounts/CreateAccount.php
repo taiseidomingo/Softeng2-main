@@ -1,17 +1,20 @@
 <?php
 require_once '../../../shared/config/session.php';
+mcse_require_admin();
 require_once '../../../shared/config/connect.php';
 
 $error = '';
 $name = '';
 $email = '';
 $contact = '';
+$role = 'manager';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $name = trim($_POST['Name'] ?? '');
     $email = trim($_POST['email'] ?? '');
     $contact = trim($_POST['Contact'] ?? '');
     $password = $_POST['Password'] ?? '';
+    $role = (($_POST['role'] ?? 'manager') === 'admin') ? 'admin' : 'manager';
 
     if ($name === '' || !filter_var($email, FILTER_VALIDATE_EMAIL) || $password === '') {
         $error = 'Please provide a name, valid email, and password.';
@@ -29,9 +32,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             $hash = password_hash($password, PASSWORD_DEFAULT);
             $stmt = $conn->prepare(
-                'INSERT INTO admin (Name, email, Contact, Password) VALUES (?, ?, ?, ?)'
+                'INSERT INTO admin (Name, email, Contact, Password, role) VALUES (?, ?, ?, ?, ?)'
             );
-            $stmt->bind_param('ssss', $name, $email, $contact, $hash);
+            $stmt->bind_param('sssss', $name, $email, $contact, $hash, $role);
             $stmt->execute();
             $stmt->close();
 
@@ -69,7 +72,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         h1 { margin-top: 0; color: #701C2C; }
         label { display: block; margin: 16px 0 6px; font-weight: 700; }
-        input {
+        input, select {
             width: 100%;
             padding: 11px;
             border: 1px solid #c9bec1;
@@ -108,6 +111,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             <label for="Password">Password</label>
             <input id="Password" type="password" name="Password" minlength="8" required>
+
+            <label for="role">Role</label>
+            <select id="role" name="role">
+                <option value="manager"<?= $role === 'manager' ? ' selected' : '' ?>>Manager (runs schedules and crew)</option>
+                <option value="admin"<?= $role === 'admin' ? ' selected' : '' ?>>Admin (can also manage accounts)</option>
+            </select>
 
             <div class="actions">
                 <button class="button" type="submit">Create Account</button>

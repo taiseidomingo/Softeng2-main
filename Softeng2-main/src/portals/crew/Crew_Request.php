@@ -15,7 +15,7 @@ if (
     if (($_SESSION['role'] ?? '') === 'manager') {
         header('Location: ../admin/Dashboard.php');
     } else {
-        header('Location: ../../index.php');
+        header('Location: crew_login.php');
     }
     exit;
 }
@@ -274,12 +274,13 @@ footer{text-align:center;padding:18px;color:white;font-size:12px}
     h1{font-size:24px}
 }
 </style>
+    <link rel="stylesheet" href="../../assets/css/mcs-theme.css">
 </head>
-<body>
+<body class="mcs-app">
 <aside class="sidebar">
     <div class="brand">
         <img src="/Softeng2-main/Softeng2-main/src/assets/image/logomcEase.jpg" alt="Logo">
-        <div class="brand-text"><strong>McSchedulEase</strong><small>CREW PORTAL</small></div>
+        <div class="brand-text"><strong>McSchedulEase</strong><small>Crew portal</small></div>
     </div>
     <div class="nav-label">Crew Menu</div>
     <a class="nav-link" href="Crew_Dashboard.php"><span class="nav-icon">▦</span><span class="nav-text">My Dashboard</span></a>
@@ -389,5 +390,6 @@ footer{text-align:center;padding:18px;color:white;font-size:12px}
     <footer>McSchedulEase © <?= date('Y') ?> | Crew Portal</footer>
 </div>
 </main>
+<script src="../../assets/script/mcs-theme.js"></script>
 </body>
 </html>

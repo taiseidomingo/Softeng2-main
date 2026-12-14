@@ -47,6 +47,14 @@ $crewMembers = [];
 $stations = [];
 $crewStationMap = [];
 $editSchedule = null;
+$availabilityMap = [];
+
+// Week shown in the Crew Availability panel (Monday start).
+$availabilityWeekInput = (string)($_GET['avail_week'] ?? '');
+$availabilityWeekStart = (new DateTimeImmutable(
+    preg_match('/^\d{4}-\d{2}-\d{2}$/', $availabilityWeekInput) ? $availabilityWeekInput : 'today'
+))->modify('monday this week')->format('Y-m-d');
+$isEditDate = $availabilityWeekStart;
 
 $form = [
     'crew_id' => '',
@@ -235,6 +243,12 @@ try {
                     );
                 }
 
+                if (!mcse_email_enabled()) {
+                    goBack(
+                        'Schedule published. The crew member can see it in the crew app and portal. (Email notifications are turned off.)'
+                    );
+                }
+
                 $recipient = trim((string)($schedule['crew_email'] ?? ''));
 
                 if (
@@ -391,6 +405,30 @@ try {
 
             $stmt->close();
 
+            // Same rule as the AI draft: crew with no recorded training are
+            // general crew, and trained crew may cross-cover in their department.
+            if (!$qualificationExists) {
+                $crewQualifications = $crewStationMap[$crewId] ?? [];
+
+                if (!$crewQualifications) {
+                    $qualificationExists = true;
+                } else {
+                    $stationDepartmentForCheck = '';
+
+                    foreach ($stations as $stationForCheck) {
+                        if ((int)$stationForCheck['id'] === $stationId) {
+                            $stationDepartmentForCheck = (string)$stationForCheck['department'];
+                        }
+                    }
+
+                    foreach ($crewQualifications as $qualification) {
+                        if (strcasecmp((string)$qualification['department'], $stationDepartmentForCheck) === 0) {
+                            $qualificationExists = true;
+                        }
+                    }
+                }
+            }
+
             if (!$qualificationExists) {
                 throw new RuntimeException(
                     'This crew member is not qualified for the selected station. Choose a station listed for that crew member.'
@@ -499,7 +537,51 @@ try {
             'shift_type' => $editSchedule['shift_type'],
             'status' => 'draft'
         ];
+
+        $isEditDate = (string)$editSchedule['shift_date'];
+
+        if ($availabilityWeekInput === '') {
+            $availabilityWeekStart = (new DateTimeImmutable($isEditDate))
+                ->modify('monday this week')->format('Y-m-d');
+        }
     }
+
+    // Load crew availability for the availability panel and the form hints.
+    $availabilityFrom = min(
+        $availabilityWeekStart,
+        (new DateTimeImmutable('monday this week'))->modify('-14 days')->format('Y-m-d'),
+        $isEditDate
+    );
+    $availabilityTo = max(
+        (new DateTimeImmutable($availabilityWeekStart))->modify('+6 days')->format('Y-m-d'),
+        (new DateTimeImmutable('monday this week'))->modify('+62 days')->format('Y-m-d'),
+        $isEditDate
+    );
+
+    $stmt = $conn->prepare("
+        SELECT crew_id, available_date, is_available, preferred_shift,
+               available_start_time, available_end_time, notes
+        FROM crew_availability
+        WHERE available_date BETWEEN ? AND ?
+    ");
+
+    $stmt->bind_param('ss', $availabilityFrom, $availabilityTo);
+    $stmt->execute();
+    $result = $stmt->get_result();
+
+    while ($row = $result->fetch_assoc()) {
+        $shift = (string)$row['preferred_shift'];
+
+        $availabilityMap[(int)$row['crew_id']][$row['available_date']] = [
+            'available' => (int)$row['is_available'] === 1,
+            'shift' => $shift === 'GY' ? 'Graveyard' : $shift,
+            'start' => $row['available_start_time'] ? substr((string)$row['available_start_time'], 0, 5) : '',
+            'end' => $row['available_end_time'] ? substr((string)$row['available_end_time'], 0, 5) : '',
+            'notes' => (string)($row['notes'] ?? '')
+        ];
+    }
+
+    $stmt->close();
 
     // Load all schedules.
     $stmt = $conn->prepare("
@@ -1174,10 +1256,82 @@ footer {
         padding: 15px;
     }
 }
+/* CREW AVAILABILITY */
+
+.availability-hint {
+    margin-top: 16px;
+    padding: 12px 14px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: rgba(255,255,255,.75);
+    font-size: 13px;
+    line-height: 1.5;
+}
+
+.availability-hint.is-available { border-color: #9fd3b0; background: #eef8f1; color: #1f5a34; }
+.availability-hint.is-unavailable { border-color: #eab1ab; background: #fdeeec; color: #8a271d; }
+.availability-hint.is-unknown { color: #5d554f; }
+.availability-hint.is-outside { border-color: #e9cf83; background: #fff7dc; color: #6b4e00; }
+
+.avail-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 9px;
+    align-items: center;
+    margin-bottom: 14px;
+}
+
+.avail-toolbar input[type="date"] { width: auto; }
+
+.avail-wrap { overflow-x: auto; }
+
+.avail-table {
+    width: 100%;
+    min-width: 820px;
+    border-collapse: collapse;
+    font-size: 12.5px;
+}
+
+.avail-table th,
+.avail-table td {
+    padding: 9px 8px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+}
+
+.avail-table th { font-size: 12px; color: var(--maroon-dark); }
+.avail-table td:first-child { font-weight: 700; white-space: nowrap; }
+
+.avail-chip {
+    display: inline-block;
+    padding: 3px 8px;
+    border-radius: 999px;
+    font-weight: 700;
+    font-size: 11px;
+}
+
+.avail-chip.yes { background: #dff3e4; color: #23623a; }
+.avail-chip.no { background: #fde7e5; color: #922b20; }
+.avail-chip.none { background: #eeeae6; color: #6d645d; }
+
+.avail-detail {
+    display: block;
+    margin-top: 3px;
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.avail-legend {
+    margin: 12px 0 0;
+    color: var(--muted);
+    font-size: 12px;
+}
 </style>
+    <link rel="stylesheet" href="../../../assets/css/mcs-theme.css">
 </head>
 
-<body>
+<body class="mcs-app">
 
 <aside class="sidebar">
 
@@ -1191,7 +1345,7 @@ footer {
 
         <div class="brand-text">
             <strong>McSchedulEase</strong>
-            <small>ADMIN PORTAL</small>
+            <small>Admin portal</small>
         </div>
     </div>
 
@@ -1256,15 +1410,16 @@ footer {
 
     <section class="overview">
 
-        <small>MANAGER PORTAL</small>
+        <small>Manager portal</small>
 
         <h2>
             <?= $isEditing ? 'Update Crew Schedule' : 'Manage Crew Schedules' ?>
         </h2>
 
         <p>
-            Assign shifts to active crew members and select a station they are
-            qualified to work at. Existing schedules remain unchanged until saved.
+            Assign shifts to active crew members and select a station they can work at.
+            Each crew member's submitted availability is shown as you fill in the form,
+            and the week's availability is listed below.
         </p>
 
     </section>
@@ -1364,7 +1519,7 @@ footer {
                         </select>
 
                         <small class="help-text" id="station_help">
-                            Only stations the selected crew member is qualified for will be available.
+                            Stations this crew member can work are listed after you pick them.
                         </small>
 
                     </div>
@@ -1493,6 +1648,14 @@ footer {
 
                 </div>
 
+                <div
+                    class="availability-hint is-unknown"
+                    id="availability_hint"
+                    aria-live="polite"
+                >
+                    Select a crew member and shift date to see their submitted availability.
+                </div>
+
                 <div class="actions">
 
                     <button
@@ -1512,6 +1675,103 @@ footer {
                 </div>
 
             </form>
+
+        </div>
+
+    </section>
+
+    <!-- CREW AVAILABILITY -->
+
+    <?php
+    $availabilityDays = [];
+
+    for ($i = 0; $i < 7; $i++) {
+        $availabilityDays[] = (new DateTimeImmutable($availabilityWeekStart))
+            ->modify('+' . $i . ' days')->format('Y-m-d');
+    }
+
+    $previousAvailabilityWeek = (new DateTimeImmutable($availabilityWeekStart))->modify('-7 days')->format('Y-m-d');
+    $nextAvailabilityWeek = (new DateTimeImmutable($availabilityWeekStart))->modify('+7 days')->format('Y-m-d');
+    $editQuery = $isEditing ? '&edit=' . $editingId : '';
+    ?>
+
+    <section class="panel" id="crew-availability">
+
+        <div class="panel-head">
+            <h2>Crew Availability</h2>
+            <span class="help-text">
+                <?= h(date('M j', strtotime($availabilityDays[0]))) ?>
+                –
+                <?= h(date('M j, Y', strtotime($availabilityDays[6]))) ?>
+            </span>
+        </div>
+
+        <div class="panel-body">
+
+            <form method="get" action="Schedule_Management.php#crew-availability" class="avail-toolbar">
+                <?php if ($isEditing): ?>
+                    <input type="hidden" name="edit" value="<?= $editingId ?>">
+                <?php endif; ?>
+
+                <a class="btn secondary" href="Schedule_Management.php?avail_week=<?= h($previousAvailabilityWeek . $editQuery) ?>#crew-availability">
+                    ‹ Previous week
+                </a>
+
+                <input type="date" name="avail_week" value="<?= h($availabilityWeekStart) ?>" aria-label="Week of">
+
+                <button class="btn secondary" type="submit">Show week</button>
+
+                <a class="btn secondary" href="Schedule_Management.php?avail_week=<?= h($nextAvailabilityWeek . $editQuery) ?>#crew-availability">
+                    Next week ›
+                </a>
+            </form>
+
+            <div class="avail-wrap">
+                <table class="avail-table">
+                    <thead>
+                        <tr>
+                            <th>Crew Member</th>
+                            <?php foreach ($availabilityDays as $day): ?>
+                                <th><?= h(date('D, M j', strtotime($day))) ?></th>
+                            <?php endforeach; ?>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+                        <?php foreach ($crewMembers as $crew): ?>
+                            <tr>
+                                <td><?= h($crew['name']) ?></td>
+
+                                <?php foreach ($availabilityDays as $day): ?>
+                                    <?php $entry = $availabilityMap[(int)$crew['id']][$day] ?? null; ?>
+                                    <td>
+                                        <?php if (!$entry): ?>
+                                            <span class="avail-chip none">Not submitted</span>
+                                        <?php elseif (!$entry['available']): ?>
+                                            <span class="avail-chip no">Unavailable</span>
+                                        <?php else: ?>
+                                            <span class="avail-chip yes">Available</span>
+                                            <span class="avail-detail">
+                                                <?= h(in_array($entry['shift'], ['', 'Any'], true) ? 'Any shift' : 'Prefers ' . $entry['shift']) ?>
+                                            </span>
+                                            <?php if ($entry['start'] !== '' && $entry['end'] !== ''): ?>
+                                                <span class="avail-detail">
+                                                    <?= displayTime($entry['start']) ?> – <?= displayTime($entry['end']) ?>
+                                                </span>
+                                            <?php endif; ?>
+                                        <?php endif; ?>
+                                    </td>
+                                <?php endforeach; ?>
+                            </tr>
+                        <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+
+            <p class="avail-legend">
+                Crew submit this from the crew portal, or you can set it under AI Scheduling.
+                "Not submitted" crew can still be scheduled; the AI draft places them using the staffing rules.
+            </p>
 
         </div>
 
@@ -1790,6 +2050,11 @@ const stationHelp = document.getElementById('station_help');
 
 const crewStationMap = <?= $crewStationJson ?: '{}' ?>;
 
+const crewAvailability = <?= json_encode(
+    (object)$availabilityMap,
+    JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP
+) ?: '{}' ?>;
+
 const allStations = <?= json_encode(
     $stations,
     JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP
@@ -1890,30 +2155,21 @@ function updateStationOptions(preferredStationId = '') {
 
     }
 
-    if (qualifiedStations.length === 0) {
-
-        placeholder.textContent = 'No qualified stations found';
-        stationSelect.appendChild(placeholder);
-
-        stationHelp.textContent =
-            'This crew member has no station qualifications recorded.';
-
-        return;
-
-    }
-
     placeholder.textContent = 'Select station';
     stationSelect.appendChild(placeholder);
 
-    qualifiedStations.forEach(qualified => {
+    // Same rule as the AI draft: no recorded training means general crew
+    // (any station); trained crew can cover any station in their departments.
+    const trainedIds = qualifiedStations.map(item => Number(item.id));
+    const trainedDepartments = qualifiedStations.map(item => String(item.department).toLowerCase());
 
-        const station = allStations.find(
-            item => Number(item.id) === Number(qualified.id)
-        );
+    const allowedStations = allStations.filter(station =>
+        trainedIds.length === 0 ||
+        trainedIds.includes(Number(station.id)) ||
+        trainedDepartments.includes(String(station.department).toLowerCase())
+    );
 
-        if (!station) {
-            return;
-        }
+    allowedStations.forEach(station => {
 
         const option = document.createElement('option');
 
@@ -1930,15 +2186,99 @@ function updateStationOptions(preferredStationId = '') {
 
     });
 
-    stationHelp.textContent =
-        qualifiedStations.length +
-        ' qualified station(s) available for this crew member.';
+    stationHelp.textContent = trainedIds.length === 0
+        ? 'No station training recorded for this crew member, so all stations are listed.'
+        : trainedIds.length + ' trained station(s); other stations in the same department are listed for cross-cover.';
 
 }
 
 crewSelect.addEventListener('change', () => {
     updateStationOptions('');
+    updateAvailabilityHint();
 });
+
+/* AVAILABILITY HINT */
+
+const shiftDateInput = document.getElementById('shift_date');
+const availabilityHint = document.getElementById('availability_hint');
+
+function minutesOf(time) {
+    const [hour, minute] = String(time).split(':').map(Number);
+    return hour * 60 + minute;
+}
+
+function shiftInsideWindow(entry) {
+    if (!entry.start || !entry.end || !startTime.value || !endTime.value) {
+        return true;
+    }
+
+    let windowStart = minutesOf(entry.start);
+    let windowEnd = minutesOf(entry.end);
+    let shiftStart = minutesOf(startTime.value);
+    let shiftEnd = minutesOf(endTime.value);
+
+    if (windowEnd <= windowStart) windowEnd += 1440;
+    if (shiftEnd <= shiftStart) shiftEnd += 1440;
+
+    return shiftStart >= windowStart && shiftEnd <= windowEnd;
+}
+
+function updateAvailabilityHint() {
+    const crewId = crewSelect.value;
+    const date = shiftDateInput.value;
+
+    availabilityHint.className = 'availability-hint';
+
+    if (!crewId || !date) {
+        availabilityHint.classList.add('is-unknown');
+        availabilityHint.textContent =
+            'Select a crew member and shift date to see their submitted availability.';
+        return;
+    }
+
+    const name = crewSelect.options[crewSelect.selectedIndex].textContent.trim();
+    const entry = (crewAvailability[crewId] || {})[date];
+
+    if (!entry) {
+        availabilityHint.classList.add('is-unknown');
+        availabilityHint.textContent =
+            name + ' has not submitted availability for this date. You can still schedule them.';
+        return;
+    }
+
+    if (!entry.available) {
+        availabilityHint.classList.add('is-unavailable');
+        availabilityHint.textContent =
+            name + ' marked this date as unavailable.' + (entry.notes ? ' Note: ' + entry.notes : '');
+        return;
+    }
+
+    let text = name + ' is available' +
+        (entry.shift && entry.shift !== 'Any' ? ', prefers ' + entry.shift + ' shift' : ', any shift');
+
+    if (entry.start && entry.end) {
+        text += ', ' + formatTime(entry.start) + ' – ' + formatTime(entry.end);
+    }
+
+    text += '.';
+
+    if (!shiftInsideWindow(entry)) {
+        availabilityHint.classList.add('is-outside');
+        text += ' The selected shift time is outside this window.';
+    } else {
+        availabilityHint.classList.add('is-available');
+    }
+
+    if (entry.notes) {
+        text += ' Note: ' + entry.notes;
+    }
+
+    availabilityHint.textContent = text;
+}
+
+shiftDateInput.addEventListener('change', updateAvailabilityHint);
+startTime.addEventListener('change', updateAvailabilityHint);
+endTime.addEventListener('change', updateAvailabilityHint);
 
 shiftType.addEventListener('change', () => {
     updatePresets();
@@ -1955,11 +2295,13 @@ timePreset.addEventListener('change', () => {
 
     startTime.value = start;
     endTime.value = end;
+    updateAvailabilityHint();
 
 });
 
 updatePresets();
 updateStationOptions(selectedStationOnLoad);
+updateAvailabilityHint();
 
 /* LIVE SCHEDULE SEARCH */
 
@@ -2089,5 +2431,6 @@ clearScheduleSearch.addEventListener('click', () => {
 
 </script>
 
+<script src="../../../assets/script/mcs-theme.js"></script>
 </body>
 </html>

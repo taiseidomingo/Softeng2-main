@@ -539,8 +539,9 @@ footer {
     .quick-links { grid-template-columns: 1fr; }
 }
 </style>
+    <link rel="stylesheet" href="../../assets/css/mcs-theme.css">
 </head>
-<body>
+<body class="mcs-app">
 
 <aside class="sidebar">
     <div class="sidebar-brand">
@@ -551,7 +552,7 @@ footer {
         </div>
         <div class="brand-text">
             <strong>McSchedulEase</strong>
-            <small>ADMIN PORTAL</small>
+            <small>Admin portal</small>
         </div>
     </div>
 
@@ -613,7 +614,7 @@ footer {
     <?php endforeach; ?>
 
     <section class="overview">
-        <small>MANAGER OVERVIEW</small>
+        <small>Manager overview</small>
         <h2>Welcome back, <?= h($managerName) ?>!</h2>
         <p>Manage your crew, organize work schedules, review leave and day-off requests, and respond to crew inquiries.</p>
     </section>
@@ -716,6 +717,11 @@ footer {
                         <span>Review crew concerns and feedback.</span>
                     </a>
 
+                    <a class="quick-link" href="bookings/Bookings.php">
+                        <strong>Customer Bookings</strong>
+                        <span>Review and confirm bookings from the customer site.</span>
+                    </a>
+
                     <a class="quick-link" href="accounts/Admin%20Account.php">
                         <strong>Admin Account</strong>
                         <span>View administrator accounts.</span>
@@ -764,5 +770,6 @@ footer {
     <footer>McSchedulEase © <?= date('Y') ?> | Admin Portal</footer>
 </div>
 </main>
+<script src="../../assets/script/mcs-theme.js"></script>
 </body>
 </html>

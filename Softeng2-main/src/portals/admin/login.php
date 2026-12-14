@@ -15,7 +15,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['log'])) {
         $error = 'Please enter your email and password.';
     } else {
         $stmt = $conn->prepare(
-            'SELECT id, Name, email, Password
+            'SELECT *
              FROM admin
              WHERE email = ?
              LIMIT 1'
@@ -76,6 +76,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['log'])) {
                     $_SESSION['email'] = $row['email'];
                     $_SESSION['name'] = $row['Name'];
                     $_SESSION['role'] = 'manager';
+                    $_SESSION['admin_role'] = (($row['role'] ?? 'admin') === 'manager')
+                        ? 'manager'
+                        : 'admin';
 
                     header('Location: Dashboard.php');
                     exit();
@@ -215,10 +218,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['log'])) {
             font-size: 12px;
         }
     </style>
+    <link rel="stylesheet" href="../../assets/css/mcs-theme.css">
 </head>
 
-<body>
+<body class="mcs-auth">
     <div class="box">
+        <aside class="auth-brand">
+            <div class="auth-brand-top">
+                <img src="../../assets/image/logomcEase.jpg" alt="">
+                <span>McSchedulEase</span>
+            </div>
+            <div class="auth-brand-body">
+                <h1>Plan the week. Staff every shift.</h1>
+                <p>Build schedules, review crew requests and publish shifts from one place.</p>
+            </div>
+        </aside>
+
         <div class="container">
             <header>Manager Login</header>
 
@@ -234,7 +249,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['log'])) {
 
             <form action="login.php" method="POST">
                 <div class="input-field">
+                    <label class="auth-label" for="mcs-email">Email</label>
                     <input
+                        id="mcs-email"
                         type="email"
                         name="email"
                         placeholder="Admin Email"
@@ -247,7 +264,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['log'])) {
                 </div>
 
                 <div class="input-field">
+                    <label class="auth-label" for="mcs-password">Password</label>
                     <input
+                        id="mcs-password"
                         type="password"
                         name="Password"
                         placeholder="Password"
@@ -267,6 +286,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['log'])) {
 
             <div class="login-footer">
                 Authorized Manager/Admin Accounts Only
+                <br><a class="auth-switch" href="../crew/crew_login.php">Crew member? Sign in here</a>
             </div>
         </div>
     </div>

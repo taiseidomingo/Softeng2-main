@@ -576,9 +576,10 @@ footer {
     }
 }
 </style>
+    <link rel="stylesheet" href="../../../assets/css/mcs-theme.css">
 </head>
 
-<body>
+<body class="mcs-app">
 
 
 <aside class="sidebar">
@@ -590,7 +591,7 @@ footer {
 
         <div class="brand-text">
             <strong>McSchedulEase</strong>
-            <small>ADMIN PORTAL</small>
+            <small>Admin portal</small>
         </div>
     </div>
 
@@ -778,5 +779,6 @@ footer {
     </div>
 </main>
 
+<script src="../../../assets/script/mcs-theme.js"></script>
 </body>
 </html>
