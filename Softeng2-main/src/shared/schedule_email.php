@@ -6,6 +6,34 @@ use PHPMailer\PHPMailer\PHPMailer;
 use PHPMailer\PHPMailer\Exception;
 
 /**
+ * Returns the Gmail login to send with, or null when email is not set up
+ * (SMTP_USERNAME / SMTP_PASSWORD on Vercel, private config file on XAMPP).
+ */
+function mcse_smtp_credentials(): ?array
+{
+    $username = getenv('SMTP_USERNAME') ?: '';
+    $password = getenv('SMTP_PASSWORD') ?: '';
+
+    $localMailConfig = 'C:/xampp/private/mcschedulEase_mail_config.php';
+    if (($username === '' || $password === '') && is_file($localMailConfig)) {
+        $mailConfig = require $localMailConfig;
+        $username = (string)($mailConfig['username'] ?? '');
+        $password = (string)($mailConfig['password'] ?? '');
+    }
+
+    if (trim($username) === '' || $password === '') {
+        return null;
+    }
+
+    return ['username' => $username, 'password' => $password];
+}
+
+function mcse_email_enabled(): bool
+{
+    return mcse_smtp_credentials() !== null;
+}
+
+/**
  * Sends a schedule notification to one crew member.
  */
 function sendScheduleEmail(
@@ -17,25 +45,13 @@ function sendScheduleEmail(
     string $stationName = 'Not specified'
 ): bool {
 
-    // On Vercel the Gmail login comes from the SMTP_USERNAME / SMTP_PASSWORD
-    // environment variables. Locally (XAMPP) the private config file is used.
-    $smtpUsername = getenv('SMTP_USERNAME') ?: '';
-    $smtpPassword = getenv('SMTP_PASSWORD') ?: '';
-
-    $localMailConfig = 'C:/xampp/private/mcschedulEase_mail_config.php';
-    if (($smtpUsername === '' || $smtpPassword === '') && is_file($localMailConfig)) {
-        $mailConfig = require $localMailConfig;
-        $smtpUsername = $mailConfig['username'] ?? '';
-        $smtpPassword = $mailConfig['password'] ?? '';
-    }
-
-    if (
-        $smtpUsername === false || trim($smtpUsername) === '' ||
-        $smtpPassword === false || $smtpPassword === ''
-    ) {
-        error_log('McSchedulEase email configuration is incomplete.');
+    $credentials = mcse_smtp_credentials();
+    if ($credentials === null) {
+        error_log('McSchedulEase email is not set up (SMTP_USERNAME / SMTP_PASSWORD).');
         return false;
     }
+    $smtpUsername = $credentials['username'];
+    $smtpPassword = $credentials['password'];
 
     $mail = new PHPMailer(true);
 

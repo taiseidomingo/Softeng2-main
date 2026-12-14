@@ -1,26 +1,37 @@
 <?php
 require_once '../../shared/config/connect.php';
 
+$bookingError = '';
 if (isset($_POST['submit'])) {
+  $fields = ['services', 'cusname', 'cusemail', 'cuscontact', 'cusdate', 'cusadd', 'cuscity', 'cusprov', 'Inquiry'];
+  $data = [];
+  foreach ($fields as $field) {
+    $data[$field] = trim((string)($_POST[$field] ?? ''));
+  }
 
-  $services = $_POST['services'];
-  $cusname = $_POST['cusname'];
-  $cusemail = $_POST['cusemail'];
-  $cuscontact = $_POST['cuscontact'];
-  $cusdate = $_POST['cusdate'];
-  $cusadd = $_POST['cusadd'];
-  $cuscity = $_POST['cuscity'];
-  $cusprov = $_POST['cusprov'];
-  $Inquiry = $_POST['Inquiry'];
-
-  $sql = "insert into pending (services,cusname,cusemail,cusnum,cusdate,cusadd,cuscity,cusprov,Inquiry) 
-   values ('" . $services . "','" . $cusname . "','" . $cusemail . "','" . $cuscontact . "','" . $cusdate . "','" . $cusadd . "','" . $cuscity . "','" . $cusprov . "','" . $Inquiry . "')";
-  $result = mysqli_query($conn, $sql);
-  if ($result) {
-    echo "Data Inserted Successfully";
-    header('location:Homepage.php');
+  if ($data['services'] === '' || $data['cusname'] === '' || $data['cuscontact'] === '' || $data['cusdate'] === '') {
+    $bookingError = 'Please fill in your name, contact number, date and service.';
+  } elseif ($data['cusemail'] !== '' && !filter_var($data['cusemail'], FILTER_VALIDATE_EMAIL)) {
+    $bookingError = 'Please enter a valid email address.';
+  } elseif (!DateTime::createFromFormat('Y-m-d', $data['cusdate'])) {
+    $bookingError = 'Please choose a valid date.';
   } else {
-    die(mysqli_error($conn));
+    $data['cuscontact'] = substr($data['cuscontact'], 0, 13);
+    $stmt = $conn->prepare(
+      'INSERT INTO pending (services, cusname, cusemail, cusnum, cusdate, cusadd, cuscity, cusprov, Inquiry)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+    );
+    $stmt->bind_param(
+      'sssssssss',
+      $data['services'], $data['cusname'], $data['cusemail'], $data['cuscontact'], $data['cusdate'],
+      $data['cusadd'], $data['cuscity'], $data['cusprov'], $data['Inquiry']
+    );
+    if ($stmt->execute()) {
+      header('Location: Homepage.php?booked=1#divOne');
+      exit();
+    }
+    error_log('Customer booking insert failed: ' . $stmt->error);
+    $bookingError = 'Sorry, we could not save your booking. Please try again.';
   }
 }
 ?>
@@ -459,6 +470,11 @@ if (isset($_POST['submit'])) {
 
       <div class="col-sm-7">
         <div class="form-data">
+          <?php if (isset($_GET['booked'])): ?>
+            <div class="alert alert-success" role="status">Thank you! Your booking request was sent. We will contact you to confirm.</div>
+          <?php elseif ($bookingError !== ''): ?>
+            <div class="alert alert-danger" role="alert"><?= htmlspecialchars($bookingError, ENT_QUOTES, 'UTF-8') ?></div>
+          <?php endif; ?>
           <form method="post">
 
             <div class="overlay" id="divOne">

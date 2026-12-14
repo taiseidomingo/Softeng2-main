@@ -3,6 +3,7 @@
 require_once __DIR__ . '/../../../shared/config/session.php';
 require_once __DIR__ . '/../../../shared/config/connect.php';
 require_once __DIR__ . '/../../../shared/schedule_email.php';
+require_once __DIR__ . '/../../../shared/crew_notify.php';
 
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 
@@ -190,6 +191,7 @@ try {
             $stmt = $conn->prepare("
                 SELECT
                     s.id,
+                    s.crew_id,
                     s.shift_date,
                     s.start_time,
                     s.end_time,
@@ -225,7 +227,12 @@ try {
 
                 $stmt = $conn->prepare("
                     UPDATE schedules
-                    SET status = 'published'
+                    SET status = 'published',
+                        published_at = COALESCE(published_at, NOW()),
+                        schedule_notes = CASE
+                            WHEN schedule_notes LIKE '[AI-DRAFT]%' THEN NULL
+                            ELSE schedule_notes
+                        END
                     WHERE id = ?
                       AND status <> 'published'
                 ");
@@ -240,6 +247,14 @@ try {
                 if (!$published) {
                     goBack(
                         'The schedule was already published or could not be updated.'
+                    );
+                }
+
+                mcse_notify_crew_published($conn, [$schedule]);
+
+                if (!mcse_email_enabled()) {
+                    goBack(
+                        'Schedule published. The crew member can see it in the crew app and portal. (Email notifications are turned off.)'
                     );
                 }
 

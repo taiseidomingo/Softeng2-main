@@ -2,6 +2,7 @@
 require_once '../../../shared/config/session.php';
 require_once '../../../shared/config/connect.php';
 require_once __DIR__ . '/../../../shared/schedule_email.php';
+require_once __DIR__ . '/../../../shared/crew_notify.php';
 
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 if (session_status() !== PHP_SESSION_ACTIVE) {
@@ -869,6 +870,23 @@ for ($dayOffset = 0; $dayOffset < 7; $dayOffset++) {
         }
     }
 }
+// Explain a shortfall in plain terms: usually there are simply not enough crew.
+        if ($unfilled) {
+            $stationCrew = count(array_filter($crew, static fn($m) => !aiIsLeaderPosition($m)));
+            $daysPerCrew = max(1, min($maxDaysScheduled, (int)floor($maxWeeklyHours / max(1, $maxShiftHours))));
+            $crewNeeded = (int)ceil($stats['slots_required'] / $daysPerCrew);
+
+            array_unshift(
+                $unfilled,
+                'Not enough crew to cover the week: the staffing rules need ' . $stats['slots_required'] .
+                ' Kitchen/Service shifts, and with the ' . (int)$maxWeeklyHours . '-hour weekly limit each crew member ' .
+                'can cover about ' . $daysPerCrew . ' shifts. That needs about ' . $crewNeeded .
+                ' active crew members; there are ' . $stationCrew . ' (Team Leaders and Supervisors not counted). ' .
+                'Crew already on a manual or published shift that day, on approved leave, or marked unavailable ' .
+                'cannot be used again. Add crew in Crew Management (or lower the staffing requirements) and generate again.'
+            );
+        }
+
 // Plan separate Team Leader Support assignments. These do not count toward Kitchen or Service staffing.
         $supportPlanned = [];
         $supportShiftLoad = [];
@@ -1632,7 +1650,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             try {
                 $pendingStmt = $conn->prepare(
-                    "SELECT s.id, s.shift_date, s.start_time, s.end_time,
+                    "SELECT s.id, s.crew_id, s.shift_date, s.start_time, s.end_time,
                             c.name AS crew_name, c.email AS crew_email,
                             st.station_name
                      FROM schedules s
@@ -1667,7 +1685,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt = $conn->prepare(
                     "UPDATE schedules
                      SET status = 'published',
-                         published_at = COALESCE(published_at, NOW())
+                         published_at = COALESCE(published_at, NOW()),
+                         -- AI reasoning notes are for managers; crew should not see them.
+                         schedule_notes = CASE
+                             WHEN schedule_notes LIKE '[AI-DRAFT]%' THEN NULL
+                             ELSE schedule_notes
+                         END
                      WHERE shift_date BETWEEN ? AND ?
                        AND status = 'draft'
                        AND schedule_source = 'ai'"
@@ -1706,12 +1729,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 throw $publishError;
             }
 
+            // In-app notification for every crew member with newly published shifts.
+            mcse_notify_crew_published($conn, $newlyPublished);
+
             // Notify each crew member only for a schedule that changed from Draft to Published in this operation. Failed email delivery does not undo publication; it is reported separately to the manager.
             $emailSent = 0;
             $emailFailed = 0;
             $emailSkipped = 0;
+            $emailEnabled = mcse_email_enabled();
 
             foreach ($newlyPublished as $publishedRow) {
+                if (!$emailEnabled) {
+                    continue;
+                }
+
                 $recipient = trim((string)($publishedRow['crew_email'] ?? ''));
 
                 if ($recipient === '' || !filter_var($recipient, FILTER_VALIDATE_EMAIL)) {
@@ -1748,6 +1779,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $publishMessage = 'Published ' . $publishedCount .
                 ' draft schedule(s).';
+
+            if (!$emailEnabled) {
+                $publishMessage .= ' Crew can see their shifts in the crew app and portal. (Email notifications are turned off.)';
+            }
 
             if ($emailSent > 0) {
                 $publishMessage .= ' Email notification sent for ' . $emailSent . ' schedule(s).';

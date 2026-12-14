@@ -24,6 +24,7 @@ import CrewShell from '@/components/CrewShell';
 import { Brand, SHIFT_LEGEND, shiftColors } from '@/constants/brand';
 import { useResponsive } from '@/hooks/use-responsive';
 import { confirmAction, showMessage } from '@/lib/dialogs';
+import { crewApi, logoutCrew } from '@/lib/crew-api';
 
 const API_URL = API_ENDPOINTS.dashboard;
 
@@ -293,10 +294,7 @@ export default function DashboardScreen() {
 
     if (!confirmed) return;
 
-    await SecureStore.deleteItemAsync('crew_auth_token');
-    await SecureStore.deleteItemAsync('crew_user');
-
-    router.replace('/');
+    await logoutCrew();
   };
 
   const crew = dashboard?.crew || {};
@@ -377,9 +375,14 @@ export default function DashboardScreen() {
           dateKey(weekEnd)
         )}`;
 
-  const showComingSoon = (section: string) => {
-    showMessage(section, 'This section is not available yet.');
-  };
+  // Counts for the "More for you" cards (unread notifications, pending requests...).
+  const [summary, setSummary] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    crewApi<{ summary: Record<string, number> }>('summary')
+      .then((r) => setSummary(r.summary || {}))
+      .catch(() => undefined);
+  }, [dashboard]);
 
   /* -------------------------------------------------------
      PRINT / PDF / EXCEL EXPORT
@@ -1069,7 +1072,17 @@ export default function DashboardScreen() {
     </View>
   );
 
-  const quickCards = [
+  const badge = (n?: number, word = 'new') => (n ? ` · ${n} ${word}` : '');
+
+  const quickCards: {
+    key: string;
+    icon: string;
+    title: string;
+    description: string;
+    action: string;
+    primary: boolean;
+    route: '/availability' | '/requests' | '/inquiries' | '/notifications' | '/profile';
+  }[] = [
     {
       key: 'availability',
       icon: '◷',
@@ -1078,6 +1091,16 @@ export default function DashboardScreen() {
         'Tell your manager when you can work. Preferences guide scheduling but staffing needs come first.',
       action: 'Update availability',
       primary: true,
+      route: '/availability',
+    },
+    {
+      key: 'requests',
+      icon: '✓',
+      title: 'Leave and day-off requests' + badge(summary.pending_requests, 'pending'),
+      description: 'Ask for a day off or leave and see if your manager approved it.',
+      action: 'Request time off',
+      primary: true,
+      route: '/requests',
     },
     {
       key: 'inquiries',
@@ -1085,15 +1108,17 @@ export default function DashboardScreen() {
       title: 'Questions about your schedule',
       description: 'Send your manager a question or concern about a shift.',
       action: 'Contact your manager',
-      primary: true,
+      primary: false,
+      route: '/inquiries',
     },
     {
       key: 'notifications',
       icon: '✉',
-      title: 'Schedule notifications',
-      description: 'See schedule updates and other announcements.',
+      title: 'Schedule notifications' + badge(summary.unread_notifications, 'unread'),
+      description: 'See newly published shifts, request decisions and replies.',
       action: 'View notifications',
       primary: false,
+      route: '/notifications',
     },
   ];
 
@@ -1108,7 +1133,6 @@ export default function DashboardScreen() {
       crewName={crewName}
       crewRole={crew.position || 'Crew member'}
       onLogout={handleLogout}
-      onComingSoon={showComingSoon}
       refreshing={refreshing}
       onRefresh={onRefresh}
     >
@@ -1217,7 +1241,7 @@ export default function DashboardScreen() {
             <Text style={styles.quickDescription}>{card.description}</Text>
             <Pressable
               style={card.primary ? styles.primaryButton : styles.outlineButton}
-              onPress={() => showComingSoon(card.title)}
+              onPress={() => router.push(card.route)}
             >
               <Text style={card.primary ? styles.primaryButtonText : styles.outlineButtonText}>
                 {card.action}
@@ -1249,6 +1273,10 @@ export default function DashboardScreen() {
               </View>
             ))}
           </View>
+
+          <Pressable style={[styles.outlineButton, { marginTop: 14 }]} onPress={() => router.push('/profile')}>
+            <Text style={styles.outlineButtonText}>Profile & password</Text>
+          </Pressable>
         </View>
       </View>
     </CrewShell>
